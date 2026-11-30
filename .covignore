@@ -1,0 +1,7 @@
+mocks/
+/test/
+_test/
+/type[-_].*\.go:
+proto/
+.pb.go
+cmd/

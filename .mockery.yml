@@ -1,0 +1,17 @@
+with-expecter: True
+inpackage: False
+filename: "{{.InterfaceName}}.go"
+dir: "mocks/{{.PackagePath}}"
+mockname: "Mock{{.InterfaceName}}"
+outpkg: "mocks"
+all: True
+log-level: "debug"
+quiet: False
+resolve-type-alias: False
+disable-version-string: True
+disable-func-mocks: True
+issue-845-fix: True
+packages:
+    github.com/weszeloos/breadbored/internal:
+        config:
+            recursive: True

@@ -1,0 +1,29 @@
+# Binaries for programs and plugins
+bin
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# Test binary, built with `go test -c`
+*.test
+
+# Output of the go coverage tool
+*.out
+coverage.filtered.out
+
+# Output of the go profiling tool
+*.pprof
+/cmd/*/baseline/
+
+# Go workspace and IDE files
+go.work
+.vscode
+.idea
+
+# Unix sockets
+*.sock
+
+# Generated coverage reports
+**/docs/coverage*.html
