@@ -78,14 +78,14 @@ func (w *Widget) drawCRT(dst *ebiten.Image, bench *diagnostics.Bench, crtRect sp
 func (w *Widget) updateCRTBuffer(bench *diagnostics.Bench, cw, ch int) {
 	fadeAlpha := w.persistFadeAlpha()
 
-	// High-contrast deep blue-teal CRT contrast filter glass (inspired by p1090070).
+	// Deep sea-teal CRT contrast filter glass (NRGBA avoids premultiplied-alpha cyan blow-out).
 	vector.FillRect(
 		w.crtBuf,
 		0,
 		0,
 		float32(cw),
 		float32(ch),
-		color.RGBA{R: 12, G: 66, B: 78, A: fadeAlpha},
+		color.NRGBA{R: 7, G: 38, B: 46, A: fadeAlpha},
 		false,
 	)
 
@@ -133,7 +133,7 @@ func (w *Widget) drawChannelTrace(dst *ebiten.Image, bench *diagnostics.Bench, c
 	var prevX, prevY float32
 
 	// Dual-pass incandescent trace: colored phosphor outer glow + blazing near-white filament core.
-	outerGlow := color.RGBA{R: cfg.Color.R, G: cfg.Color.G, B: cfg.Color.B, A: 195}
+	outerGlow := color.NRGBA{R: cfg.Color.R, G: cfg.Color.G, B: cfg.Color.B, A: 195}
 	hotCore := color.RGBA{
 		R: cfg.Color.R/3 + 170,
 		G: cfg.Color.G/3 + 170,
@@ -164,7 +164,7 @@ func (w *Widget) drawChannelTrace(dst *ebiten.Image, bench *diagnostics.Bench, c
 		prevY = y
 	}
 
-	halo := color.RGBA{R: cfg.Color.R, G: cfg.Color.G, B: cfg.Color.B, A: 150}
+	halo := color.NRGBA{R: cfg.Color.R, G: cfg.Color.G, B: cfg.Color.B, A: 150}
 	core := color.RGBA{R: 245, G: 255, B: 252, A: 255}
 
 	vector.FillCircle(dst, prevX, prevY, beamHaloRadius, halo, true)
@@ -177,13 +177,13 @@ func (w *Widget) drawThermalCursors(dst *ebiten.Image, b spatial.Rect) {
 		dst,
 		b,
 		b.Max.Y-((thermalThrottleC-thermalMinCelsius)/span)*b.Height(),
-		color.RGBA{R: 245, G: 175, B: 45, A: 130},
+		color.NRGBA{R: 245, G: 175, B: 45, A: 130},
 	)
 	drawDashedCursor(
 		dst,
 		b,
 		b.Max.Y-((thermalCriticalC-thermalMinCelsius)/span)*b.Height(),
-		color.RGBA{R: 235, G: 65, B: 75, A: 150},
+		color.NRGBA{R: 235, G: 65, B: 75, A: 150},
 	)
 }
 
@@ -221,9 +221,34 @@ func (w *Widget) drawLeftPanel(dst *ebiten.Image, bench *diagnostics.Bench, left
 			w.drawPillButton(dst, ctrl.Rect, "CPL: "+w.CouplingLabel(), w.acCoupled, color.RGBA{R: 75, G: 230, B: 255, A: 255})
 		case ControlGain:
 			w.drawPillButton(dst, ctrl.Rect, "GAIN: "+w.GainLabel(), w.gainIdx > 0, color.RGBA{R: 255, G: 195, B: 60, A: 255})
-		case ControlNone, ControlTimebase, ControlHold, ControlPersist, ControlIllum:
+		case ControlNone, ControlTimebase, ControlHold, ControlPersist, ControlIllum, ControlMaximize:
 			// Handled on right panel.
 		}
+	}
+
+	// In maximized bench mode, show detailed dispersion stats (Min/Max/Pk-Pk) on the left panel.
+	if left.Height() >= 340 {
+		w.drawExpandedStats(dst, summary, left)
+	}
+}
+
+func (w *Widget) drawExpandedStats(dst *ebiten.Image, sum diagnostics.TelemetrySummary, left spatial.Rect) {
+	x := left.Min.X + panelPadding + 16
+	y := left.Min.Y + 166
+	hdrCol := color.RGBA{R: 155, G: 175, B: 192, A: 255}
+	valCol := color.RGBA{R: 210, G: 230, B: 238, A: 255}
+
+	w.drawText(dst, "TELEMETRY DISPERSION", x, y, fontTiny, hdrCol)
+
+	lines := []string{
+		fmt.Sprintf("PWR  avg %.2fW  pk %.2fW", sum.Power.Mean, sum.Power.PeakToPeak),
+		fmt.Sprintf("TMP  min %.1fC  max %.1fC", sum.Thermal.Min, sum.Thermal.Max),
+		fmt.Sprintf("SNR  avg %.1fdB pk %.1fdB", sum.SNR.Mean, sum.SNR.PeakToPeak),
+		"OPS  avg " + formatMetric(sum.Throughput.Mean, "/s"),
+	}
+
+	for i, line := range lines {
+		w.drawText(dst, line, x, y+18+float64(i)*18, fontSmall, valCol)
 	}
 }
 
@@ -256,21 +281,37 @@ func (w *Widget) drawRightPanel(dst *ebiten.Image, right spatial.Rect) {
 	vector.FillCircle(dst, float32(right.Max.X-46), float32(right.Max.Y-22), 4.0, color.RGBA{R: 110, G: 245, B: 95, A: 255}, true)
 	w.drawText(dst, "PWR", right.Max.X-38, right.Max.Y-27, fontTiny, color.RGBA{R: 185, G: 215, B: 185, A: 255})
 
+	dialR := knobRadiusLarge
+	if right.Height() >= 340 {
+		dialR = 28.0
+	}
+
 	for _, ctrl := range rightPanelControls(right) {
-		switch ctrl.Hit.Kind {
-		case ControlTimebase:
-			drawLargeDualDial(dst, ctrl.Rect.Center().X, ctrl.Rect.Center().Y, knobAngle(w.timebaseIdx))
-			w.drawText(dst, "TIME/DIV", ctrl.Rect.Center().X-24, ctrl.Rect.Max.Y-2, fontTiny, color.RGBA{R: 180, G: 192, B: 206, A: 255})
-		case ControlHold:
-			w.drawPillButton(dst, ctrl.Rect, "TRIG: "+w.HoldLabel(), w.holdFrozen, color.RGBA{R: 245, G: 95, B: 95, A: 255})
-		case ControlIllum:
-			w.drawPillButton(dst, ctrl.Rect, "ILLUM: "+w.IllumLabel(), w.illumIdx == 2, color.RGBA{R: 120, G: 235, B: 185, A: 255})
-		case ControlPersist:
-			drawRotaryKnob(dst, ctrl.Rect.Center().X, ctrl.Rect.Center().Y, knobRadiusSmall, knobAngle(w.persistIdx))
-			w.drawText(dst, "PERS: "+w.PersistLabel(), ctrl.Rect.Center().X-26, ctrl.Rect.Center().Y+knobRadiusSmall+3, fontTiny, color.RGBA{R: 180, G: 192, B: 206, A: 255})
-		case ControlNone, ControlChannel, ControlCoupling, ControlGain:
-			// Handled on left panel.
+		w.drawRightPanelControl(dst, ctrl, dialR)
+	}
+}
+
+func (w *Widget) drawRightPanelControl(dst *ebiten.Image, ctrl BezelControl, dialR float64) {
+	switch ctrl.Hit.Kind {
+	case ControlTimebase:
+		drawLargeDualDial(dst, ctrl.Rect.Center().X, ctrl.Rect.Center().Y, dialR, knobAngle(w.timebaseIdx))
+		w.drawText(dst, "TIME/DIV", ctrl.Rect.Center().X-24, ctrl.Rect.Max.Y-2, fontTiny, color.RGBA{R: 180, G: 192, B: 206, A: 255})
+	case ControlHold:
+		w.drawPillButton(dst, ctrl.Rect, "TRIG: "+w.HoldLabel(), w.holdFrozen, color.RGBA{R: 245, G: 95, B: 95, A: 255})
+	case ControlIllum:
+		w.drawPillButton(dst, ctrl.Rect, "ILLUM: "+w.IllumLabel(), w.illumIdx == 2, color.RGBA{R: 120, G: 235, B: 185, A: 255})
+	case ControlMaximize:
+		maxLabel := "VIEW: MAX"
+		if w.expanded {
+			maxLabel = "VIEW: MIN"
 		}
+
+		w.drawPillButton(dst, ctrl.Rect, maxLabel, w.expanded, color.RGBA{R: 95, G: 195, B: 255, A: 255})
+	case ControlPersist:
+		drawRotaryKnob(dst, ctrl.Rect.Center().X, ctrl.Rect.Center().Y, knobRadiusSmall, knobAngle(w.persistIdx))
+		w.drawText(dst, "PERS: "+w.PersistLabel(), ctrl.Rect.Center().X-26, ctrl.Rect.Center().Y+knobRadiusSmall+3, fontTiny, color.RGBA{R: 180, G: 192, B: 206, A: 255})
+	case ControlNone, ControlChannel, ControlCoupling, ControlGain:
+		// Handled on left panel.
 	}
 }
 
@@ -325,7 +366,7 @@ func (w *Widget) ensureCRTResources(cw, ch int) {
 
 	if w.crtBuf == nil || w.crtW != cw || w.crtH != ch {
 		w.crtBuf = ebiten.NewImage(cw, ch)
-		w.crtBuf.Fill(color.RGBA{R: 12, G: 66, B: 78, A: 255})
+		w.crtBuf.Fill(color.RGBA{R: 7, G: 38, B: 46, A: 255})
 		w.crtW = cw
 		w.crtH = ch
 	}
@@ -335,8 +376,8 @@ func (w *Widget) drawGraticule(dst *ebiten.Image, b spatial.Rect) {
 	// Dark etched graticule lines over the deep blue-teal CRT screen (like p1090070).
 	alphaScale := [optionCount3]uint8{90, 155, 225}
 	a := alphaScale[w.illumIdx]
-	major := color.RGBA{R: 5, G: 26, B: 32, A: a}
-	axis := color.RGBA{R: 3, G: 18, B: 22, A: min(255, a+25)}
+	major := color.NRGBA{R: 4, G: 20, B: 26, A: a}
+	axis := color.NRGBA{R: 2, G: 12, B: 16, A: min(255, a+25)}
 
 	for r := 1; r < gridRows; r++ {
 		y := float32(b.Min.Y + (float64(r)/float64(gridRows))*b.Height())
@@ -427,11 +468,12 @@ func drawCRTHood(dst *ebiten.Image, r spatial.Rect) {
 	}
 }
 
-func drawLargeDualDial(dst *ebiten.Image, cx, cy, angle float64) {
-	drawRotaryKnob(dst, cx, cy, knobRadiusLarge, angle)
+func drawLargeDualDial(dst *ebiten.Image, cx, cy, radius, angle float64) {
+	drawRotaryKnob(dst, cx, cy, radius, angle)
 	// Iconic red inner calibration cap.
-	vector.FillCircle(dst, float32(cx), float32(cy), 7.0, color.RGBA{R: 175, G: 36, B: 46, A: 255}, true)
-	vector.StrokeCircle(dst, float32(cx), float32(cy), 7.0, 1.0, color.RGBA{R: 230, G: 110, B: 115, A: 255}, true)
+	innerR := float32(radius * 0.35)
+	vector.FillCircle(dst, float32(cx), float32(cy), innerR, color.RGBA{R: 175, G: 36, B: 46, A: 255}, true)
+	vector.StrokeCircle(dst, float32(cx), float32(cy), innerR, 1.0, color.RGBA{R: 230, G: 110, B: 115, A: 255}, true)
 }
 
 func drawRotaryKnob(dst *ebiten.Image, cx, cy, radius, angle float64) {
@@ -445,7 +487,7 @@ func drawRotaryKnob(dst *ebiten.Image, cx, cy, radius, angle float64) {
 	vector.StrokeLine(dst, float32(cx), float32(cy), float32(px), float32(py), 2.2, color.RGBA{R: 240, G: 245, B: 250, A: 255}, true)
 }
 
-func drawDashedCursor(dst *ebiten.Image, b spatial.Rect, y float64, col color.RGBA) {
+func drawDashedCursor(dst *ebiten.Image, b spatial.Rect, y float64, col color.Color) {
 	if y <= b.Min.Y || y >= b.Max.Y {
 		return
 	}

@@ -34,16 +34,17 @@ func main() {
 	shotPath := flag.String("screenshot", "", "capture a PNG screenshot to this path and exit")
 	shotFrames := flag.Int("screenshot-frames", defaultShotFrames, "frames to render before auto-screenshot")
 	shotDir := flag.String("screenshot-dir", defaultShotDir, "directory for S-key screenshots")
+	scopeMax := flag.Bool("scope-max", false, "start with the OSC-457b oscilloscope maximized over the arena")
 
 	flag.Parse()
 
-	if err := runClient(ctx, *shotPath, *shotFrames, *shotDir); err != nil {
+	if err := runClient(ctx, *shotPath, *shotFrames, *shotDir, *scopeMax); err != nil {
 		log.Error(ctx, err, "breadbored client exited with error")
 		os.Exit(1)
 	}
 }
 
-func runClient(ctx context.Context, shotPath string, shotFrames int, shotDir string) error {
+func runClient(ctx context.Context, shotPath string, shotFrames int, shotDir string, scopeMax bool) error {
 	clk := chrono.NewSystemClock()
 
 	sess, err := session.New(session.Config{
@@ -73,6 +74,10 @@ func runClient(ctx context.Context, shotPath string, shotFrames int, shotDir str
 		_ = store.Save(ctx, defaultSlotKey, sess)
 	})
 	app.SetScreenshotDir(shotDir)
+
+	if scopeMax {
+		app.Scope().ToggleExpanded()
+	}
 
 	if shotPath != "" {
 		_, _ = sess.JumpHours(autoShotWarmup, autoShotWarmupSteps)

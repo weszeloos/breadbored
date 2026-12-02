@@ -69,10 +69,11 @@ func TestAppHeadlessFrameHotkeysAndTouchTaps(t *testing.T) {
 		return false
 	}
 
-	activeKeys = []ebiten.Key{ebiten.KeyTab, ebiten.KeyO}
+	activeKeys = []ebiten.Key{ebiten.KeyTab, ebiten.KeyO, ebiten.KeyZ}
 	require.NoError(t, app.StepFrame(time.Second/60, poll))
 	assert.Equal(t, ui.TabTools, app.HUD().ActiveTab())
 	assert.True(t, sess.Arena().OverrideJumper())
+	assert.True(t, app.Scope().Expanded())
 
 	app.Draw(nil)
 }

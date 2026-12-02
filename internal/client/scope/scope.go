@@ -73,6 +73,7 @@ type Widget struct {
 	illumIdx    int
 	acCoupled   bool
 	holdFrozen  bool
+	expanded    bool
 	phase       float64
 	noiseLevel  float64
 	clockFactor float64
@@ -108,6 +109,8 @@ const (
 	ControlPersist
 	// ControlIllum cycles etched graticule backlight brightness (DIM / MED / BRIGHT).
 	ControlIllum
+	// ControlMaximize toggles expanded full-bench oscilloscope mode.
+	ControlMaximize
 )
 
 const (
@@ -141,7 +144,7 @@ const (
 	optionCount3      = 3
 	dashSegmentPx     = 6.0
 	dashGapPx         = 5.0
-	minSidePanelWidth = 130.0
+	minSidePanelWidth = 200.0
 )
 
 // NewWidget constructs a vintage 5:4 center-CRT 4-channel oscilloscope Widget.
@@ -243,6 +246,16 @@ func (w *Widget) ToggleCoupling() {
 // ToggleHold switches between RUN and HOLD (frozen capture).
 func (w *Widget) ToggleHold() {
 	w.holdFrozen = !w.holdFrozen
+}
+
+// Expanded reports whether the oscilloscope is in maximized full-bench view.
+func (w *Widget) Expanded() bool {
+	return w.expanded
+}
+
+// ToggleExpanded switches between compact dock and maximized full-bench scope view.
+func (w *Widget) ToggleExpanded() {
+	w.expanded = !w.expanded
 }
 
 // CycleGain cycles vertical magnification (AUTO -> 1x -> 2x).
@@ -369,9 +382,9 @@ func (w *Widget) ApplyControl(hit ControlHit) bool {
 		w.CyclePersist()
 	case ControlIllum:
 		w.CycleIllum()
+	case ControlMaximize:
+		w.ToggleExpanded()
 	case ControlNone:
-		return false
-	default:
 		return false
 	}
 
@@ -379,22 +392,28 @@ func (w *Widget) ApplyControl(hit ControlHit) bool {
 }
 
 func splitPanels(bounds spatial.Rect) panelRegions {
-	crtH := max(0, bounds.Height()-panelPadding*2)
-	idealCRTW := crtH * crtAspectRatio
+	crtMaxH := max(0, bounds.Height()-panelPadding*2)
+	minThreePanelW := minSidePanelWidth*2 + 220 + panelPadding*2
 
 	// Compact mode on narrow mobile screens: CRT on left, single control strip on right.
-	if bounds.Width() < idealCRTW+minSidePanelWidth*2 {
+	if bounds.Width() < minThreePanelW {
 		bw := min(156.0, bounds.Width()*0.40)
 		crtW := max(0, bounds.Width()-bw-panelPadding*2)
-		crt := spatial.NewRect(bounds.Min.X+panelPadding, bounds.Min.Y+panelPadding, crtW, crtH)
+		crt := spatial.NewRect(bounds.Min.X+panelPadding, bounds.Min.Y+panelPadding, crtW, crtMaxH)
 		right := spatial.NewRect(crt.Max.X+panelPadding, bounds.Min.Y, bw, bounds.Height())
 
 		return panelRegions{crt: crt, right: right}
 	}
 
-	sideW := (bounds.Width() - idealCRTW - panelPadding*2) / 2
+	// Keep symmetric left + right panels and a centered 5:4 CRT even when maximized vertically.
+	maxCRTW := bounds.Width() - minSidePanelWidth*2 - panelPadding*2
+	crtW := min(crtMaxH*crtAspectRatio, maxCRTW)
+	crtH := min(crtMaxH, crtW/crtAspectRatio)
+	crtY := bounds.Min.Y + (bounds.Height()-crtH)/2
+
+	sideW := (bounds.Width() - crtW - panelPadding*2) / 2
 	left := spatial.NewRect(bounds.Min.X, bounds.Min.Y, sideW, bounds.Height())
-	crt := spatial.NewRect(left.Max.X+panelPadding, bounds.Min.Y+panelPadding, idealCRTW, crtH)
+	crt := spatial.NewRect(left.Max.X+panelPadding, crtY, crtW, crtH)
 	right := spatial.NewRect(crt.Max.X+panelPadding, bounds.Min.Y, sideW, bounds.Height())
 
 	return panelRegions{left: left, crt: crt, right: right}
@@ -436,44 +455,41 @@ func leftPanelControls(left spatial.Rect) []BezelControl {
 }
 
 func rightPanelControls(right spatial.Rect) []BezelControl {
-	out := make([]BezelControl, 0, 4)
 	x := right.Min.X + panelPadding
 	w := max(0, right.Width()-panelPadding*2)
+	tall := right.Height() >= 340
 
-	// Large TIME/DIV main dial in upper-left of right panel.
+	dialR, dialCY, btnY, btnGap, persCY := knobRadiusLarge, right.Min.Y+62, right.Min.Y+34, 32.0, right.Max.Y-38
+	if tall {
+		dialR, dialCY, btnY, btnGap, persCY = 28.0, right.Min.Y+110, right.Min.Y+56, 38.0, right.Max.Y-82
+	}
+
 	dialCX := x + w*0.30
-	dialCY := right.Min.Y + 62
-	dialBox := (knobRadiusLarge + knobHitPad) * 2
-
-	out = append(out, BezelControl{
-		Hit:  ControlHit{Kind: ControlTimebase},
-		Rect: spatial.NewRect(dialCX-dialBox/2, dialCY-dialBox/2, dialBox, dialBox),
-	})
-
-	// RUN/HOLD and ILLUM buttons stacked on upper-right.
+	dialBox := (dialR + knobHitPad) * 2
 	btnX := x + w*0.56
 	btnW := max(0, x+w-btnX)
-
-	out = append(out,
-		BezelControl{
-			Hit:  ControlHit{Kind: ControlHold},
-			Rect: spatial.NewRect(btnX, right.Min.Y+36, btnW, actionBtnH),
-		},
-		BezelControl{
-			Hit:  ControlHit{Kind: ControlIllum},
-			Rect: spatial.NewRect(btnX, right.Min.Y+68, btnW, actionBtnH),
-		},
-	)
-
-	// PERSIST knob in lower section.
-	persCX := x + w*0.30
-	persCY := right.Max.Y - 38
 	persBox := (knobRadiusSmall + knobHitPad) * 2
 
-	out = append(out, BezelControl{
-		Hit:  ControlHit{Kind: ControlPersist},
-		Rect: spatial.NewRect(persCX-persBox/2, persCY-persBox/2, persBox, persBox),
-	})
-
-	return out
+	return []BezelControl{
+		{
+			Hit:  ControlHit{Kind: ControlTimebase},
+			Rect: spatial.NewRect(dialCX-dialBox/2, dialCY-dialBox/2, dialBox, dialBox),
+		},
+		{
+			Hit:  ControlHit{Kind: ControlHold},
+			Rect: spatial.NewRect(btnX, btnY, btnW, actionBtnH),
+		},
+		{
+			Hit:  ControlHit{Kind: ControlIllum},
+			Rect: spatial.NewRect(btnX, btnY+btnGap, btnW, actionBtnH),
+		},
+		{
+			Hit:  ControlHit{Kind: ControlMaximize},
+			Rect: spatial.NewRect(btnX, btnY+btnGap*2, btnW, actionBtnH),
+		},
+		{
+			Hit:  ControlHit{Kind: ControlPersist},
+			Rect: spatial.NewRect(dialCX-persBox/2, persCY-persBox/2, persBox, persBox),
+		},
+	}
 }

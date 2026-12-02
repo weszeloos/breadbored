@@ -15,35 +15,34 @@ func Fragment(dstPos vec4, srcPos vec2, color vec4) vec4 {
 	su := curved*0.5 + 0.5
 
 	if su.x < 0.0 || su.x > 1.0 || su.y < 0.0 || su.y > 1.0 {
-		return vec4(0.02, 0.03, 0.035, 1.0)
+		return vec4(0.015, 0.025, 0.03, 1.0)
 	}
 
 	samplePos := origin + su*size
 	center := imageSrc0At(samplePos)
 
-	// 4-tap phosphor bloom halo biased strongly toward bright trace pixels.
-	offset := 1.85
+	// 4-tap phosphor bloom strictly above the deep sea-teal CRT glass luminance.
+	offset := 1.75
 	s1 := imageSrc0At(samplePos + vec2(offset, 0.0))
 	s2 := imageSrc0At(samplePos - vec2(offset, 0.0))
 	s3 := imageSrc0At(samplePos + vec2(0.0, offset))
 	s4 := imageSrc0At(samplePos - vec2(0.0, offset))
 	avg := (s1.rgb + s2.rgb + s3.rgb + s4.rgb) * 0.25
 
-	// Only bloom pixels brighter than the teal CRT glass background.
-	bloom := max(avg-vec3(0.06, 0.24, 0.28), vec3(0.0)) * 0.95
+	bloom := max(avg-vec3(0.20, 0.36, 0.42), vec3(0.0)) * 1.15
 	col := center.rgb + bloom
 
 	// Subtle horizontal CRT scanlines.
 	scan := 0.93 + 0.07*sin(srcPos.y*3.14159)
 	col *= scan
 
-	// Pronounced curved glass edge vignette for high contrast.
-	vignette := clamp(1.0-0.30*r2, 0.42, 1.0)
+	// Curved glass vignette for pronounced contrast.
+	vignette := clamp(1.0-0.28*r2, 0.48, 1.0)
 	col *= vignette
 
 	// Faint upper-left curved glass reflection.
 	sheenDist := length(p - vec2(-0.58, -0.58))
-	sheen := clamp(0.045*(1.0-sheenDist), 0.0, 0.045)
+	sheen := clamp(0.04*(1.0-sheenDist), 0.0, 0.04)
 	col += vec3(sheen*0.7, sheen*0.95, sheen)
 
 	return vec4(col, 1.0)

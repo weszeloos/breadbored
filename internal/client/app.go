@@ -56,6 +56,7 @@ const (
 	actOverride      input.Action = "toggle_override"
 	actCertify       input.Action = "certify_epoch"
 	actScreenshot    input.Action = "screenshot"
+	actZoomScope     input.Action = "zoom_scope"
 	jumpDuration                  = 60 * time.Second
 	jumpMaxSteps                  = 120
 	autoSaveInterval              = 10 * time.Second
@@ -158,7 +159,7 @@ func (a *App) StepFrame(dt time.Duration, poll func(input.Binding) bool) error {
 // HandleTap dispatches a screen-space finger tap or mouse click against HUD and scope hitboxes.
 func (a *App) HandleTap(pt spatial.Vec2) ui.HitResult {
 	lay := ui.ComputeLayout(float64(a.width), float64(a.height))
-	if ctrl := a.scope.HitTest(pt, lay.ScopeRect); a.scope.ApplyControl(ctrl) {
+	if ctrl := a.scope.HitTest(pt, a.scopeRectFor(lay)); a.scope.ApplyControl(ctrl) {
 		return ui.HitResult{Kind: ui.HitNone}
 	}
 
@@ -193,8 +194,11 @@ func (a *App) Draw(screen *ebiten.Image) {
 	screen.Fill(color.RGBA{R: 10, G: 12, B: 17, A: 255})
 
 	lay := ui.ComputeLayout(float64(a.width), float64(a.height))
-	a.vp.Draw(screen, a.sess, lay.ArenaRect)
-	a.scope.Draw(screen, a.sess.Diagnostics(), lay.ScopeRect)
+	if !a.scope.Expanded() {
+		a.vp.Draw(screen, a.sess, lay.ArenaRect)
+	}
+
+	a.scope.Draw(screen, a.sess.Diagnostics(), a.scopeRectFor(lay))
 	a.hud.Draw(screen, a.sess, lay)
 	a.scenes.Draw(screen)
 
@@ -234,6 +238,19 @@ func (a *App) HUD() *ui.HUD {
 	return a.hud
 }
 
+// Scope returns the active OSC-457b oscilloscope widget.
+func (a *App) Scope() *scope.Widget {
+	return a.scope
+}
+
+func (a *App) scopeRectFor(lay ui.Layout) spatial.Rect {
+	if a.scope.Expanded() {
+		return spatial.Rect{Min: lay.ArenaRect.Min, Max: lay.ScopeRect.Max}
+	}
+
+	return lay.ScopeRect
+}
+
 func (a *App) pollPointerTaps() {
 	a.touchIDs = inpututil.AppendJustPressedTouchIDs(a.touchIDs[:0])
 	for _, id := range a.touchIDs {
@@ -268,13 +285,11 @@ func (a *App) handleActions() {
 	}
 
 	if a.router.JustPressed(actScreenshot) {
-		dir := a.screenshotDir
-		if dir == "" {
-			dir = "screenshots"
-		}
+		a.requestScreenshot()
+	}
 
-		name := fmt.Sprintf("breadbored_%s.png", time.Now().Format("2006-01-02_150405"))
-		a.pendingShotPath = filepath.Join(dir, name)
+	if a.router.JustPressed(actZoomScope) {
+		a.scope.ToggleExpanded()
 	}
 
 	for i := range hotkeySlots {
@@ -282,6 +297,16 @@ func (a *App) handleActions() {
 			a.triggerSlot(i)
 		}
 	}
+}
+
+func (a *App) requestScreenshot() {
+	dir := a.screenshotDir
+	if dir == "" {
+		dir = "screenshots"
+	}
+
+	name := fmt.Sprintf("breadbored_%s.png", time.Now().Format("2006-01-02_150405"))
+	a.pendingShotPath = filepath.Join(dir, name)
 }
 
 func (a *App) triggerSlot(idx int) {
@@ -342,6 +367,7 @@ func buildInputRouter() *input.Router {
 	r.Bind(actOverride, input.Binding{Keys: []ebiten.Key{ebiten.KeyO}})
 	r.Bind(actCertify, input.Binding{Keys: []ebiten.Key{ebiten.KeyC}})
 	r.Bind(actScreenshot, input.Binding{Keys: []ebiten.Key{ebiten.KeyS}})
+	r.Bind(actZoomScope, input.Binding{Keys: []ebiten.Key{ebiten.KeyZ}})
 
 	digitKeys := [hotkeySlots]ebiten.Key{
 		ebiten.KeyDigit1, ebiten.KeyDigit2, ebiten.KeyDigit3,
