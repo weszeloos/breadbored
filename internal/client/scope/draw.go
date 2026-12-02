@@ -110,23 +110,9 @@ func (w *Widget) drawCRT(dst *ebiten.Image, bench *diagnostics.Bench, crtRect sp
 }
 
 func (w *Widget) updateCRTBuffer(bench *diagnostics.Bench, cw, ch int) {
-	fadeAlpha := w.persistFadeAlpha()
-	if w.theme == ThemeDigitalDSO {
-		fadeAlpha = 215
-	}
-
-	base := w.litScreenColor()
-
-	// Non-premultiplied NRGBA fill prevents cyan channel blow-out at low persistence alpha.
-	vector.FillRect(
-		w.crtBuf,
-		0,
-		0,
-		float32(cw),
-		float32(ch),
-		color.NRGBA{R: base.R, G: base.G, B: base.B, A: fadeAlpha},
-		false,
-	)
+	// Cleanly fill the CRT glass each frame; phosphor afterglow fade is computed analytically
+	// along the sweeping electron beam so trails fade smoothly without stepped dot ghosts.
+	w.crtBuf.Fill(w.litScreenColor())
 
 	localBounds := spatial.NewRect(0, 0, float64(cw), float64(ch))
 	w.drawGraticule(w.crtBuf, localBounds)
@@ -220,11 +206,12 @@ func (w *Widget) drawTraceSegment(dst *ebiten.Image, x1, y1, x2, y2 float32, tx 
 	}
 
 	age := math.Mod(w.sweepPos-tx+1.0, 1.0)
-	decayRate := [optionCount3]float64{3.6, 1.85, 0.75}[w.persistIdx]
-	intensity := 0.14 + 0.86*math.Exp(-age*decayRate)
+	decayRate := [optionCount3]float64{5.2, 2.5, 1.15}[w.persistIdx]
+	floorAlpha := [optionCount3]float64{0.04, 0.12, 0.24}[w.persistIdx]
+	intensity := floorAlpha + (1.0-floorAlpha)*math.Exp(-age*decayRate)
 
-	outerA := scaleByte(215, intensity)
-	coreA := scaleByte(255, intensity*intensity)
+	outerA := scaleByte(230, intensity)
+	coreA := scaleByte(255, intensity*intensity*intensity)
 
 	outerGlow := color.NRGBA{R: traceCol.R, G: traceCol.G, B: traceCol.B, A: outerA}
 	hotCore := color.NRGBA{
@@ -658,12 +645,6 @@ func (w *Widget) timebaseSampleLimit() int {
 	limits := [optionCount3]int{32, 64, 128}
 
 	return limits[w.timebaseIdx]
-}
-
-func (w *Widget) persistFadeAlpha() uint8 {
-	alphas := [optionCount3]uint8{155, 88, 42}
-
-	return alphas[w.persistIdx]
 }
 
 func (w *Widget) gainMultiplier() float64 {
