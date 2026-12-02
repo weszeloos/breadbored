@@ -1,4 +1,4 @@
-// Package main provides the headless simulation runner entrypoint for breadbored.
+// Package main launches the 60 FPS Ebitengine desktop client for breadbored.
 package main
 
 import (
@@ -6,55 +6,54 @@ import (
 	"os"
 	"time"
 
-	"github.com/weszeloos/breadbored/internal/currency"
+	"github.com/hajimehoshi/ebiten/v2"
+	"github.com/weszeloos/breadbored/internal/client"
 	"github.com/weszeloos/breadbored/internal/session"
 	"github.com/weszeloos/spork/pkg/chrono"
+	"github.com/weszeloos/spork/pkg/errors"
 	"github.com/weszeloos/spork/pkg/log"
 )
 
 const (
-	defaultRigID     = "workbench-bit0"
-	defaultRigName   = "Bit 0 Prototype Breadboard"
-	demoJumpDuration = 60 * time.Second
-	demoMaxSteps     = 120
+	defaultRigID   = "workbench-bit0"
+	defaultRigName = "Bit 0 Prototype Breadboard"
+	windowTitle    = "breadbored — Jump hours, quiet wires."
+	simTicksPerSec = 10
 )
 
 func main() {
 	ctx := context.Background()
 
-	if err := runBootstrap(ctx); err != nil {
-		log.Error(ctx, err, "breadbored bootstrap failed")
+	if err := runDesktop(ctx); err != nil {
+		log.Error(ctx, err, "breadbored desktop client exited with error")
 		os.Exit(1)
 	}
 }
 
-func runBootstrap(ctx context.Context) error {
+func runDesktop(_ context.Context) error {
 	sess, err := session.New(session.Config{
 		ID:      defaultRigID,
 		Name:    defaultRigName,
-		FixedDT: time.Second,
+		FixedDT: time.Second / simTicksPerSec,
 		Clock:   chrono.NewSystemClock(),
 	})
 	if err != nil {
 		return err
 	}
 
-	res, err := sess.JumpHours(demoJumpDuration, demoMaxSteps)
+	app, err := client.NewApp(sess)
 	if err != nil {
 		return err
 	}
+	defer app.Close()
 
-	eq := sess.Equilibrium()
-	ledger := sess.Ledger()
+	ebiten.SetWindowSize(client.DefaultWidth, client.DefaultHeight)
+	ebiten.SetWindowTitle(windowTitle)
+	ebiten.SetWindowResizingMode(ebiten.WindowResizingModeEnabled)
 
-	log.Info(
-		ctx,
-		"breadbored headless simulation complete",
-		log.Any("epoch", sess.Epoch().Active().SilkscreenLabel()).
-			Any("steps", res.Steps).
-			Any("state", eq.OperatingState.String()).
-			Any("credits", ledger.Credits.FormatSI(currency.DefaultPrecision)),
-	)
+	if err := ebiten.RunGame(app); err != nil {
+		return errors.NewStartError(err, "breadbored", "run desktop game loop")
+	}
 
 	return nil
 }

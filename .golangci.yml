@@ -247,6 +247,9 @@ linters:
           - funlen
         path: internal/catalog/defaults\.go
       - linters:
+          - mnd
+        path: internal/client/
+      - linters:
           - dupl
           - errcheck
           - gocyclo
