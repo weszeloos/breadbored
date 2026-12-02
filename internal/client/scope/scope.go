@@ -120,12 +120,16 @@ const (
 )
 
 const (
-	// ThemeTealCRT is the high-contrast deep sea-teal analog CRT oscilloscope.
+	// ThemeTealCRT is the illuminated blue-teal analog CRT oscilloscope.
 	ThemeTealCRT DisplayTheme = iota
+	// ThemeDarkCRT is the dark unlit sea-teal analog CRT oscilloscope (r05 look).
+	ThemeDarkCRT
 	// ThemeMonoP31 is the classic monochrome green P31 phosphor CRT.
 	ThemeMonoP31
 	// ThemeDigitalDSO is a modern flat-LCD Digital Storage Oscilloscope.
 	ThemeDigitalDSO
+
+	themeCount = 4
 )
 
 const (
@@ -294,14 +298,14 @@ func (w *Widget) CycleIllum() {
 	w.illumIdx = (w.illumIdx + 1) % optionCount3
 }
 
-// CycleTheme cycles the display theme (CRT -> P31 -> DSO).
+// CycleTheme cycles the display theme (CRT -> DARK -> P31 -> DSO).
 func (w *Widget) CycleTheme() {
-	w.SetTheme((w.theme + 1) % DisplayTheme(optionCount3))
+	w.SetTheme((w.theme + 1) % DisplayTheme(themeCount))
 }
 
 // SetTheme selects a specific oscilloscope display theme and clears the buffer cleanly.
 func (w *Widget) SetTheme(theme DisplayTheme) {
-	if theme > ThemeDigitalDSO {
+	if theme >= DisplayTheme(themeCount) {
 		return
 	}
 
@@ -318,7 +322,7 @@ func (w *Widget) Theme() DisplayTheme {
 
 // ThemeLabel returns the short faceplate label for the active display theme.
 func (w *Widget) ThemeLabel() string {
-	labels := [optionCount3]string{"CRT", "P31", "DSO"}
+	labels := [themeCount]string{"CRT", "DARK", "P31", "DSO"}
 
 	return labels[w.theme]
 }

@@ -36,7 +36,7 @@ func main() {
 	shotFrames := flag.Int("screenshot-frames", defaultShotFrames, "frames to render before auto-screenshot")
 	shotDir := flag.String("screenshot-dir", defaultShotDir, "directory for S-key screenshots")
 	scopeMax := flag.Bool("scope-max", false, "start with the OSC-457b oscilloscope maximized over the arena")
-	scopeTheme := flag.String("scope-theme", "crt", "initial oscilloscope display theme: crt, p31, or dso")
+	scopeTheme := flag.String("scope-theme", "crt", "initial oscilloscope display theme: crt, dark, p31, or dso")
 
 	flag.Parse()
 
@@ -82,6 +82,8 @@ func runClient(ctx context.Context, shotPath string, shotFrames int, shotDir str
 	}
 
 	switch scopeTheme {
+	case "dark":
+		app.Scope().SetTheme(scope.ThemeDarkCRT)
 	case "p31":
 		app.Scope().SetTheme(scope.ThemeMonoP31)
 	case "dso":

@@ -450,6 +450,8 @@ func (w *Widget) ensureCRTResources(cw, ch int) {
 
 func (w *Widget) screenBaseColor() color.RGBA {
 	switch w.theme {
+	case ThemeDarkCRT:
+		return color.RGBA{R: 7, G: 38, B: 46, A: 255}
 	case ThemeMonoP31:
 		return color.RGBA{R: 3, G: 16, B: 10, A: 255}
 	case ThemeDigitalDSO:
@@ -481,7 +483,7 @@ func (w *Widget) channelColor(cfg ChannelConfig) color.RGBA {
 		}
 
 		return dso[cfg.Channel]
-	case ThemeTealCRT:
+	case ThemeTealCRT, ThemeDarkCRT:
 		return cfg.Color
 	default:
 		return cfg.Color
@@ -494,6 +496,8 @@ func (w *Widget) graticuleColors() (color.NRGBA, color.NRGBA) {
 	axisA := min(255, a+25)
 
 	switch w.theme {
+	case ThemeDarkCRT:
+		return color.NRGBA{R: 4, G: 20, B: 26, A: a}, color.NRGBA{R: 2, G: 12, B: 16, A: axisA}
 	case ThemeMonoP31:
 		return color.NRGBA{R: 24, G: 120, B: 68, A: a}, color.NRGBA{R: 45, G: 165, B: 95, A: axisA}
 	case ThemeDigitalDSO:

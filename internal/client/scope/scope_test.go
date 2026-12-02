@@ -43,9 +43,11 @@ func TestScopeCenterCRTControlsAndState(t *testing.T) {
 	assert.Equal(t, "200ms/DIV", w.TimebaseLabel())
 	assert.Equal(t, "P31", w.PersistLabel())
 	assert.Equal(t, "HI", w.IllumLabel())
-	assert.Equal(t, "P31", w.ThemeLabel())
+	assert.Equal(t, "DARK", w.ThemeLabel())
 	assert.True(t, w.Expanded())
 
+	w.CycleTheme()
+	assert.Equal(t, "P31", w.ThemeLabel())
 	w.CycleTheme()
 	assert.Equal(t, "DSO", w.ThemeLabel())
 	assert.Equal(t, scope.ThemeDigitalDSO, w.Theme())
