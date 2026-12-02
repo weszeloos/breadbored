@@ -27,6 +27,9 @@ type Channel uint8
 // ControlKind classifies clickable elements on the oscilloscope front panel.
 type ControlKind uint8
 
+// DisplayTheme selects the oscilloscope display style (analog sea-teal CRT, mono P31, or modern DSO).
+type DisplayTheme uint8
+
 // ControlHit reports which bezel control was clicked or tapped.
 type ControlHit struct {
 	Kind    ControlKind
@@ -71,6 +74,7 @@ type Widget struct {
 	persistIdx  int
 	gainIdx     int
 	illumIdx    int
+	theme       DisplayTheme
 	acCoupled   bool
 	holdFrozen  bool
 	expanded    bool
@@ -111,6 +115,17 @@ const (
 	ControlIllum
 	// ControlMaximize toggles expanded full-bench oscilloscope mode.
 	ControlMaximize
+	// ControlTheme cycles the oscilloscope display theme (CRT -> P31 -> DSO).
+	ControlTheme
+)
+
+const (
+	// ThemeTealCRT is the high-contrast deep sea-teal analog CRT oscilloscope.
+	ThemeTealCRT DisplayTheme = iota
+	// ThemeMonoP31 is the classic monochrome green P31 phosphor CRT.
+	ThemeMonoP31
+	// ThemeDigitalDSO is a modern flat-LCD Digital Storage Oscilloscope.
+	ThemeDigitalDSO
 )
 
 const (
@@ -155,9 +170,10 @@ func NewWidget() *Widget {
 		plotter:     plot.New(defaultSampleCap),
 		faceSrc:     faceSrc,
 		timebaseIdx: 1, // 100ms/DIV
-		persistIdx:  1, // P31
+		persistIdx:  0, // FAST
 		gainIdx:     1, // 1x calibrated vertical scale
 		illumIdx:    1, // MED
+		theme:       ThemeTealCRT,
 		noiseLevel:  0.15,
 		clockFactor: 1.0,
 		channels: [channelCount]ChannelConfig{
@@ -185,7 +201,7 @@ func NewWidget() *Widget {
 				Channel:   ChSNR,
 				Label:     "CH3",
 				Unit:      "dB",
-				Color:     color.RGBA{R: 75, G: 230, B: 255, A: 255},
+				Color:     color.RGBA{R: 255, G: 95, B: 215, A: 255},
 				Enabled:   true,
 				AutoScale: false,
 				MinY:      snrMinDB,
@@ -195,7 +211,7 @@ func NewWidget() *Widget {
 				Channel:   ChThroughput,
 				Label:     "CH4",
 				Unit:      "/s",
-				Color:     color.RGBA{R: 245, G: 110, B: 225, A: 255},
+				Color:     color.RGBA{R: 255, G: 115, B: 95, A: 255},
 				Enabled:   false,
 				AutoScale: true,
 			},
@@ -276,6 +292,35 @@ func (w *Widget) CyclePersist() {
 // CycleIllum cycles graticule backlight brightness (DIM -> MED -> BRIGHT).
 func (w *Widget) CycleIllum() {
 	w.illumIdx = (w.illumIdx + 1) % optionCount3
+}
+
+// CycleTheme cycles the display theme (CRT -> P31 -> DSO).
+func (w *Widget) CycleTheme() {
+	w.SetTheme((w.theme + 1) % DisplayTheme(optionCount3))
+}
+
+// SetTheme selects a specific oscilloscope display theme and clears the buffer cleanly.
+func (w *Widget) SetTheme(theme DisplayTheme) {
+	if theme > ThemeDigitalDSO {
+		return
+	}
+
+	w.theme = theme
+	if w.crtBuf != nil {
+		w.crtBuf.Fill(w.screenBaseColor())
+	}
+}
+
+// Theme returns the active display theme.
+func (w *Widget) Theme() DisplayTheme {
+	return w.theme
+}
+
+// ThemeLabel returns the short faceplate label for the active display theme.
+func (w *Widget) ThemeLabel() string {
+	labels := [optionCount3]string{"CRT", "P31", "DSO"}
+
+	return labels[w.theme]
 }
 
 // CouplingLabel returns "AC" or "DC".
@@ -367,26 +412,29 @@ func (w *Widget) HitTest(pt spatial.Vec2, bounds spatial.Rect) ControlHit {
 
 // ApplyControl executes a ControlHit against the scope state.
 func (w *Widget) ApplyControl(hit ControlHit) bool {
-	switch hit.Kind {
-	case ControlChannel:
+	if hit.Kind == ControlChannel {
 		w.ToggleChannel(hit.Channel)
-	case ControlCoupling:
-		w.ToggleCoupling()
-	case ControlGain:
-		w.CycleGain()
-	case ControlTimebase:
-		w.CycleTimebase()
-	case ControlHold:
-		w.ToggleHold()
-	case ControlPersist:
-		w.CyclePersist()
-	case ControlIllum:
-		w.CycleIllum()
-	case ControlMaximize:
-		w.ToggleExpanded()
-	case ControlNone:
+
+		return true
+	}
+
+	actions := map[ControlKind]func(){
+		ControlCoupling: w.ToggleCoupling,
+		ControlGain:     w.CycleGain,
+		ControlTimebase: w.CycleTimebase,
+		ControlHold:     w.ToggleHold,
+		ControlPersist:  w.CyclePersist,
+		ControlIllum:    w.CycleIllum,
+		ControlMaximize: w.ToggleExpanded,
+		ControlTheme:    w.CycleTheme,
+	}
+
+	fn, ok := actions[hit.Kind]
+	if !ok {
 		return false
 	}
+
+	fn()
 
 	return true
 }
@@ -459,7 +507,7 @@ func rightPanelControls(right spatial.Rect) []BezelControl {
 	w := max(0, right.Width()-panelPadding*2)
 	tall := right.Height() >= 340
 
-	dialR, dialCY, btnY, btnGap, persCY := knobRadiusLarge, right.Min.Y+62, right.Min.Y+34, 32.0, right.Max.Y-38
+	dialR, dialCY, btnY, btnGap, persCY := knobRadiusLarge, right.Min.Y+62, right.Min.Y+26, 29.0, right.Max.Y-38
 	if tall {
 		dialR, dialCY, btnY, btnGap, persCY = 28.0, right.Min.Y+110, right.Min.Y+56, 38.0, right.Max.Y-82
 	}
@@ -486,6 +534,10 @@ func rightPanelControls(right spatial.Rect) []BezelControl {
 		{
 			Hit:  ControlHit{Kind: ControlMaximize},
 			Rect: spatial.NewRect(btnX, btnY+btnGap*2, btnW, actionBtnH),
+		},
+		{
+			Hit:  ControlHit{Kind: ControlTheme},
+			Rect: spatial.NewRect(btnX, btnY+btnGap*3, btnW, actionBtnH),
 		},
 		{
 			Hit:  ControlHit{Kind: ControlPersist},

@@ -9,6 +9,7 @@ import (
 
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/weszeloos/breadbored/internal/client"
+	"github.com/weszeloos/breadbored/internal/client/scope"
 	"github.com/weszeloos/breadbored/internal/save"
 	"github.com/weszeloos/breadbored/internal/session"
 	"github.com/weszeloos/spork/pkg/chrono"
@@ -35,16 +36,17 @@ func main() {
 	shotFrames := flag.Int("screenshot-frames", defaultShotFrames, "frames to render before auto-screenshot")
 	shotDir := flag.String("screenshot-dir", defaultShotDir, "directory for S-key screenshots")
 	scopeMax := flag.Bool("scope-max", false, "start with the OSC-457b oscilloscope maximized over the arena")
+	scopeTheme := flag.String("scope-theme", "crt", "initial oscilloscope display theme: crt, p31, or dso")
 
 	flag.Parse()
 
-	if err := runClient(ctx, *shotPath, *shotFrames, *shotDir, *scopeMax); err != nil {
+	if err := runClient(ctx, *shotPath, *shotFrames, *shotDir, *scopeMax, *scopeTheme); err != nil {
 		log.Error(ctx, err, "breadbored client exited with error")
 		os.Exit(1)
 	}
 }
 
-func runClient(ctx context.Context, shotPath string, shotFrames int, shotDir string, scopeMax bool) error {
+func runClient(ctx context.Context, shotPath string, shotFrames int, shotDir string, scopeMax bool, scopeTheme string) error {
 	clk := chrono.NewSystemClock()
 
 	sess, err := session.New(session.Config{
@@ -77,6 +79,13 @@ func runClient(ctx context.Context, shotPath string, shotFrames int, shotDir str
 
 	if scopeMax {
 		app.Scope().ToggleExpanded()
+	}
+
+	switch scopeTheme {
+	case "p31":
+		app.Scope().SetTheme(scope.ThemeMonoP31)
+	case "dso":
+		app.Scope().SetTheme(scope.ThemeDigitalDSO)
 	}
 
 	if shotPath != "" {

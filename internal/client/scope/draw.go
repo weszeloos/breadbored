@@ -61,7 +61,7 @@ func (w *Widget) drawCRT(dst *ebiten.Image, bench *diagnostics.Bench, crtRect sp
 		w.updateCRTBuffer(bench, cw, ch)
 	}
 
-	if w.shader != nil {
+	if w.shader != nil && w.theme != ThemeDigitalDSO {
 		op := &ebiten.DrawRectShaderOptions{}
 		op.GeoM.Translate(crtRect.Min.X, crtRect.Min.Y)
 		op.Images[0] = w.crtBuf
@@ -72,20 +72,29 @@ func (w *Widget) drawCRT(dst *ebiten.Image, bench *diagnostics.Bench, crtRect sp
 		dst.DrawImage(w.crtBuf, op)
 	}
 
-	drawCRTHood(dst, crtRect)
+	if w.theme == ThemeDigitalDSO {
+		drawDSOBezel(dst, crtRect)
+	} else {
+		drawCRTHood(dst, crtRect)
+	}
 }
 
 func (w *Widget) updateCRTBuffer(bench *diagnostics.Bench, cw, ch int) {
 	fadeAlpha := w.persistFadeAlpha()
+	if w.theme == ThemeDigitalDSO {
+		fadeAlpha = 215
+	}
 
-	// Deep sea-teal CRT contrast filter glass (NRGBA avoids premultiplied-alpha cyan blow-out).
+	base := w.screenBaseColor()
+
+	// Non-premultiplied NRGBA fill prevents cyan channel blow-out at low persistence alpha.
 	vector.FillRect(
 		w.crtBuf,
 		0,
 		0,
 		float32(cw),
 		float32(ch),
-		color.NRGBA{R: 7, G: 38, B: 46, A: fadeAlpha},
+		color.NRGBA{R: base.R, G: base.G, B: base.B, A: fadeAlpha},
 		false,
 	)
 
@@ -132,43 +141,69 @@ func (w *Widget) drawChannelTrace(dst *ebiten.Image, bench *diagnostics.Bench, c
 
 	var prevX, prevY float32
 
-	// Dual-pass incandescent trace: colored phosphor outer glow + blazing near-white filament core.
-	outerGlow := color.NRGBA{R: cfg.Color.R, G: cfg.Color.G, B: cfg.Color.B, A: 195}
-	hotCore := color.RGBA{
-		R: cfg.Color.R/3 + 170,
-		G: cfg.Color.G/3 + 170,
-		B: cfg.Color.B/3 + 170,
-		A: 255,
-	}
+	traceCol := w.channelColor(cfg)
 
 	for i := range n {
 		tx := float64(i) / float64(n-1)
 		x := float32(bounds.Min.X + tx*bounds.Width())
-
-		baseY := pts[i].Y
-		if w.acCoupled {
-			baseY = midY + float32(int(cfg.Channel)-1)*18.0
-		} else if w.gainIdx == 2 {
-			baseY = midY + (baseY-midY)*float32(gainMul)
-		}
-
+		baseY := w.sampleDisplayY(pts[i].Y, cfg.Channel, midY, gainMul)
 		ripple := float32(math.Sin(w.phase+float64(i)*freq*w.clockFactor)+0.35*math.Sin(w.phase*2.3-float64(i)*1.7)) * rippleAmp
 		y := clampF32(baseY+ripple, float32(bounds.Min.Y+4), float32(bounds.Max.Y-4))
 
 		if i > 0 {
-			vector.StrokeLine(dst, prevX, prevY, x, y, traceStrokeWidth*2.0, outerGlow, true)
-			vector.StrokeLine(dst, prevX, prevY, x, y, traceStrokeWidth*0.75, hotCore, true)
+			w.drawTraceSegment(dst, prevX, prevY, x, y, traceCol)
 		}
 
 		prevX = x
 		prevY = y
 	}
 
-	halo := color.NRGBA{R: cfg.Color.R, G: cfg.Color.G, B: cfg.Color.B, A: 150}
+	w.drawBeamHead(dst, prevX, prevY, traceCol)
+}
+
+func (w *Widget) sampleDisplayY(rawY float32, ch Channel, midY float32, gainMul float64) float32 {
+	if w.acCoupled {
+		return midY + float32(int(ch)-1)*18.0
+	}
+
+	if w.gainIdx == 2 {
+		return midY + (rawY-midY)*float32(gainMul)
+	}
+
+	return rawY
+}
+
+func (w *Widget) drawTraceSegment(dst *ebiten.Image, x1, y1, x2, y2 float32, traceCol color.RGBA) {
+	if w.theme == ThemeDigitalDSO {
+		vector.StrokeLine(dst, x1, y1, x2, y2, 1.8, traceCol, true)
+
+		return
+	}
+
+	outerGlow := color.NRGBA{R: traceCol.R, G: traceCol.G, B: traceCol.B, A: 195}
+	hotCore := color.RGBA{
+		R: traceCol.R/3 + 170,
+		G: traceCol.G/3 + 170,
+		B: traceCol.B/3 + 170,
+		A: 255,
+	}
+
+	vector.StrokeLine(dst, x1, y1, x2, y2, traceStrokeWidth*2.0, outerGlow, true)
+	vector.StrokeLine(dst, x1, y1, x2, y2, traceStrokeWidth*0.75, hotCore, true)
+}
+
+func (w *Widget) drawBeamHead(dst *ebiten.Image, x, y float32, traceCol color.RGBA) {
+	if w.theme == ThemeDigitalDSO {
+		vector.FillCircle(dst, x, y, 2.2, traceCol, true)
+
+		return
+	}
+
+	halo := color.NRGBA{R: traceCol.R, G: traceCol.G, B: traceCol.B, A: 150}
 	core := color.RGBA{R: 245, G: 255, B: 252, A: 255}
 
-	vector.FillCircle(dst, prevX, prevY, beamHaloRadius, halo, true)
-	vector.FillCircle(dst, prevX, prevY, beamHeadRadius, core, true)
+	vector.FillCircle(dst, x, y, beamHaloRadius, halo, true)
+	vector.FillCircle(dst, x, y, beamHeadRadius, core, true)
 }
 
 func (w *Widget) drawThermalCursors(dst *ebiten.Image, b spatial.Rect) {
@@ -188,12 +223,50 @@ func (w *Widget) drawThermalCursors(dst *ebiten.Image, b spatial.Rect) {
 }
 
 func (w *Widget) drawCRTOSD(dst *ebiten.Image, b spatial.Rect) {
+	if w.theme == ThemeDigitalDSO {
+		w.drawDSOOSD(dst, b)
+
+		return
+	}
+
 	osdCol := color.RGBA{R: 205, G: 255, B: 242, A: 220}
 	topLeft := fmt.Sprintf("%s %s %s", w.TimebaseLabel(), w.CouplingLabel(), w.GainLabel())
 	topRight := fmt.Sprintf("%s %s", w.HoldLabel(), w.PersistLabel())
 
 	w.drawText(dst, topLeft, b.Min.X+8, b.Min.Y+6, fontTiny, osdCol)
 	w.drawText(dst, topRight, b.Max.X-68, b.Min.Y+6, fontTiny, osdCol)
+}
+
+func (w *Widget) drawDSOOSD(dst *ebiten.Image, b spatial.Rect) {
+	// Sleek top digital status bar + bottom channel color badges.
+	vector.FillRect(dst, float32(b.Min.X), float32(b.Min.Y), float32(b.Width()), 18, color.RGBA{R: 18, G: 24, B: 34, A: 255}, false)
+	vector.StrokeLine(dst, float32(b.Min.X), float32(b.Min.Y+18), float32(b.Max.X), float32(b.Min.Y+18), 1.0, color.RGBA{R: 48, G: 66, B: 90, A: 255}, false)
+
+	topLeft := fmt.Sprintf("DSO-457b  %s  %s  %s", w.TimebaseLabel(), w.CouplingLabel(), w.GainLabel())
+	w.drawText(dst, topLeft, b.Min.X+6, b.Min.Y+4, fontTiny, color.RGBA{R: 180, G: 215, B: 245, A: 255})
+
+	trigCol := color.RGBA{R: 80, G: 235, B: 145, A: 255}
+	if w.holdFrozen {
+		trigCol = color.RGBA{R: 255, G: 95, B: 95, A: 255}
+	}
+
+	w.drawText(dst, "TRIG:"+w.HoldLabel(), b.Max.X-64, b.Min.Y+4, fontTiny, trigCol)
+
+	badgeW := b.Width() / float64(channelCount)
+	by := b.Max.Y - 16
+
+	vector.FillRect(dst, float32(b.Min.X), float32(by), float32(b.Width()), 16, color.RGBA{R: 16, G: 20, B: 28, A: 255}, false)
+
+	for i, cfg := range w.channels {
+		bx := b.Min.X + float64(i)*badgeW + 4
+		col := color.RGBA{R: 75, G: 85, B: 98, A: 255}
+
+		if cfg.Enabled {
+			col = w.channelColor(cfg)
+		}
+
+		w.drawText(dst, fmt.Sprintf("%d:%s", i+1, cfg.Unit), bx, by+3, fontTiny, col)
+	}
 }
 
 func (w *Widget) drawLeftPanel(dst *ebiten.Image, bench *diagnostics.Bench, left spatial.Rect) {
@@ -221,7 +294,7 @@ func (w *Widget) drawLeftPanel(dst *ebiten.Image, bench *diagnostics.Bench, left
 			w.drawPillButton(dst, ctrl.Rect, "CPL: "+w.CouplingLabel(), w.acCoupled, color.RGBA{R: 75, G: 230, B: 255, A: 255})
 		case ControlGain:
 			w.drawPillButton(dst, ctrl.Rect, "GAIN: "+w.GainLabel(), w.gainIdx > 0, color.RGBA{R: 255, G: 195, B: 60, A: 255})
-		case ControlNone, ControlTimebase, ControlHold, ControlPersist, ControlIllum, ControlMaximize:
+		case ControlNone, ControlTimebase, ControlHold, ControlPersist, ControlIllum, ControlMaximize, ControlTheme:
 			// Handled on right panel.
 		}
 	}
@@ -307,6 +380,8 @@ func (w *Widget) drawRightPanelControl(dst *ebiten.Image, ctrl BezelControl, dia
 		}
 
 		w.drawPillButton(dst, ctrl.Rect, maxLabel, w.expanded, color.RGBA{R: 95, G: 195, B: 255, A: 255})
+	case ControlTheme:
+		w.drawPillButton(dst, ctrl.Rect, "DISP: "+w.ThemeLabel(), w.theme == ThemeDigitalDSO, color.RGBA{R: 185, G: 145, B: 255, A: 255})
 	case ControlPersist:
 		drawRotaryKnob(dst, ctrl.Rect.Center().X, ctrl.Rect.Center().Y, knobRadiusSmall, knobAngle(w.persistIdx))
 		w.drawText(dst, "PERS: "+w.PersistLabel(), ctrl.Rect.Center().X-26, ctrl.Rect.Center().Y+knobRadiusSmall+3, fontTiny, color.RGBA{R: 180, G: 192, B: 206, A: 255})
@@ -322,9 +397,10 @@ func (w *Widget) drawChannelButton(dst *ebiten.Image, ctrl BezelControl, summary
 	ledCol := color.RGBA{R: 48, G: 54, B: 60, A: 255}
 
 	if cfg.Enabled {
+		col := w.channelColor(cfg)
 		fill = color.RGBA{R: 26, G: 36, B: 42, A: 255}
-		border = cfg.Color
-		ledCol = cfg.Color
+		border = col
+		ledCol = col
 	}
 
 	r := ctrl.Rect
@@ -366,18 +442,71 @@ func (w *Widget) ensureCRTResources(cw, ch int) {
 
 	if w.crtBuf == nil || w.crtW != cw || w.crtH != ch {
 		w.crtBuf = ebiten.NewImage(cw, ch)
-		w.crtBuf.Fill(color.RGBA{R: 7, G: 38, B: 46, A: 255})
+		w.crtBuf.Fill(w.screenBaseColor())
 		w.crtW = cw
 		w.crtH = ch
 	}
 }
 
-func (w *Widget) drawGraticule(dst *ebiten.Image, b spatial.Rect) {
-	// Dark etched graticule lines over the deep blue-teal CRT screen (like p1090070).
+func (w *Widget) screenBaseColor() color.RGBA {
+	switch w.theme {
+	case ThemeMonoP31:
+		return color.RGBA{R: 3, G: 16, B: 10, A: 255}
+	case ThemeDigitalDSO:
+		return color.RGBA{R: 9, G: 12, B: 17, A: 255}
+	case ThemeTealCRT:
+		return color.RGBA{R: 7, G: 38, B: 46, A: 255}
+	default:
+		return color.RGBA{R: 7, G: 38, B: 46, A: 255}
+	}
+}
+
+func (w *Widget) channelColor(cfg ChannelConfig) color.RGBA {
+	switch w.theme {
+	case ThemeMonoP31:
+		mono := [channelCount]color.RGBA{
+			{R: 75, G: 255, B: 155, A: 255},
+			{R: 160, G: 255, B: 115, A: 255},
+			{R: 130, G: 255, B: 205, A: 255},
+			{R: 90, G: 210, B: 140, A: 255},
+		}
+
+		return mono[cfg.Channel]
+	case ThemeDigitalDSO:
+		dso := [channelCount]color.RGBA{
+			{R: 255, G: 225, B: 55, A: 255},
+			{R: 65, G: 215, B: 255, A: 255},
+			{R: 255, G: 85, B: 205, A: 255},
+			{R: 95, G: 160, B: 255, A: 255},
+		}
+
+		return dso[cfg.Channel]
+	case ThemeTealCRT:
+		return cfg.Color
+	default:
+		return cfg.Color
+	}
+}
+
+func (w *Widget) graticuleColors() (color.NRGBA, color.NRGBA) {
 	alphaScale := [optionCount3]uint8{90, 155, 225}
 	a := alphaScale[w.illumIdx]
-	major := color.NRGBA{R: 4, G: 20, B: 26, A: a}
-	axis := color.NRGBA{R: 2, G: 12, B: 16, A: min(255, a+25)}
+	axisA := min(255, a+25)
+
+	switch w.theme {
+	case ThemeMonoP31:
+		return color.NRGBA{R: 24, G: 120, B: 68, A: a}, color.NRGBA{R: 45, G: 165, B: 95, A: axisA}
+	case ThemeDigitalDSO:
+		return color.NRGBA{R: 38, G: 48, B: 64, A: a}, color.NRGBA{R: 58, G: 72, B: 94, A: axisA}
+	case ThemeTealCRT:
+		return color.NRGBA{R: 4, G: 20, B: 26, A: a}, color.NRGBA{R: 2, G: 12, B: 16, A: axisA}
+	default:
+		return color.NRGBA{R: 4, G: 20, B: 26, A: a}, color.NRGBA{R: 2, G: 12, B: 16, A: axisA}
+	}
+}
+
+func (w *Widget) drawGraticule(dst *ebiten.Image, b spatial.Rect) {
+	major, axis := w.graticuleColors()
 
 	for r := 1; r < gridRows; r++ {
 		y := float32(b.Min.Y + (float64(r)/float64(gridRows))*b.Height())
@@ -466,6 +595,12 @@ func drawCRTHood(dst *ebiten.Image, r spatial.Rect) {
 		vector.FillCircle(dst, float32(c.X), float32(c.Y), 3.5, color.RGBA{R: 185, G: 188, B: 182, A: 255}, true)
 		vector.StrokeLine(dst, float32(c.X-2), float32(c.Y-1), float32(c.X+2), float32(c.Y+1), 1.2, color.RGBA{R: 35, G: 40, B: 44, A: 255}, true)
 	}
+}
+
+func drawDSOBezel(dst *ebiten.Image, r spatial.Rect) {
+	// Sleek flat dark-anodized LCD frame with subtle cyan digital accent.
+	vector.StrokeRect(dst, float32(r.Min.X-3), float32(r.Min.Y-3), float32(r.Width()+6), float32(r.Height()+6), 3.0, color.RGBA{R: 26, G: 32, B: 42, A: 255}, false)
+	vector.StrokeRect(dst, float32(r.Min.X-1), float32(r.Min.Y-1), float32(r.Width()+2), float32(r.Height()+2), 1.0, color.RGBA{R: 64, G: 118, B: 158, A: 255}, false)
 }
 
 func drawLargeDualDial(dst *ebiten.Image, cx, cy, radius, angle float64) {

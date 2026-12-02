@@ -21,14 +21,15 @@ func TestScopeCenterCRTControlsAndState(t *testing.T) {
 	assert.Equal(t, "RUN", w.HoldLabel())
 	assert.Equal(t, "1x", w.GainLabel())
 	assert.Equal(t, "100ms/DIV", w.TimebaseLabel())
-	assert.Equal(t, "P31", w.PersistLabel())
+	assert.Equal(t, "FAST", w.PersistLabel())
 	assert.Equal(t, "MED", w.IllumLabel())
+	assert.Equal(t, "CRT", w.ThemeLabel())
 	assert.False(t, w.Expanded())
 
 	bounds := spatial.NewRect(10, 480, 860, 224)
 	ctrls := w.Controls(bounds)
-	// Left panel: 4 channels + AC/DC + GAIN = 6; Right panel: TIME/DIV + HOLD + ILLUM + MAX + PERS = 5.
-	require.Len(t, ctrls, 11)
+	// Left panel: 4 channels + AC/DC + GAIN = 6; Right panel: TIME/DIV + HOLD + ILLUM + MAX + DISP + PERS = 6.
+	require.Len(t, ctrls, 12)
 
 	for _, c := range ctrls {
 		hit := w.HitTest(c.Rect.Center(), bounds)
@@ -40,9 +41,14 @@ func TestScopeCenterCRTControlsAndState(t *testing.T) {
 	assert.Equal(t, "HOLD", w.HoldLabel())
 	assert.Equal(t, "2x", w.GainLabel())
 	assert.Equal(t, "200ms/DIV", w.TimebaseLabel())
-	assert.Equal(t, "LONG", w.PersistLabel())
+	assert.Equal(t, "P31", w.PersistLabel())
 	assert.Equal(t, "HI", w.IllumLabel())
+	assert.Equal(t, "P31", w.ThemeLabel())
 	assert.True(t, w.Expanded())
+
+	w.CycleTheme()
+	assert.Equal(t, "DSO", w.ThemeLabel())
+	assert.Equal(t, scope.ThemeDigitalDSO, w.Theme())
 	assert.True(t, w.ChannelEnabled(scope.ChThroughput))
 	assert.False(t, w.ApplyControl(scope.ControlHit{Kind: scope.ControlNone}))
 
