@@ -6,17 +6,17 @@ import (
 	"os"
 	"time"
 
-	"github.com/weszeloos/breadbored/internal/workbench/repository/memory"
-	"github.com/weszeloos/breadbored/internal/workbench/service"
+	"github.com/weszeloos/breadbored/internal/currency"
+	"github.com/weszeloos/breadbored/internal/session"
 	"github.com/weszeloos/spork/pkg/chrono"
 	"github.com/weszeloos/spork/pkg/log"
-	"github.com/weszeloos/spork/pkg/unit"
 )
 
 const (
-	defaultRigID   = "workbench-bit0"
-	defaultRigName = "Starter Breadboard"
-	bootStep       = time.Second
+	defaultRigID     = "workbench-bit0"
+	defaultRigName   = "Bit 0 Prototype Breadboard"
+	demoJumpDuration = 60 * time.Second
+	demoMaxSteps     = 120
 )
 
 func main() {
@@ -29,29 +29,31 @@ func main() {
 }
 
 func runBootstrap(ctx context.Context) error {
-	clk := chrono.NewSystemClock()
-	repo := memory.New()
-
-	svc, err := service.New(repo, clk)
+	sess, err := session.New(session.Config{
+		ID:      defaultRigID,
+		Name:    defaultRigName,
+		FixedDT: time.Second,
+		Clock:   chrono.NewSystemClock(),
+	})
 	if err != nil {
 		return err
 	}
 
-	if _, err := svc.CreateStarter(ctx, defaultRigID, defaultRigName); err != nil {
-		return err
-	}
-
-	wb, err := svc.Step(ctx, defaultRigID, bootStep)
+	res, err := sess.JumpHours(demoJumpDuration, demoMaxSteps)
 	if err != nil {
 		return err
 	}
+
+	eq := sess.Equilibrium()
+	ledger := sess.Ledger()
 
 	log.Info(
 		ctx,
-		"breadbored workbench initialized",
-		log.Any("epoch", wb.ActiveEpoch.SilkscreenLabel()).
-			Any("frames", unit.FormatPlain(wb.Ledger.ValidatedFrames, unit.Ops, 0)).
-			Any("budget", wb.Ledger.Budget.String()),
+		"breadbored headless simulation complete",
+		log.Any("epoch", sess.Epoch().Active().SilkscreenLabel()).
+			Any("steps", res.Steps).
+			Any("state", eq.OperatingState.String()).
+			Any("credits", ledger.Credits.FormatSI(currency.DefaultPrecision)),
 	)
 
 	return nil

@@ -5,6 +5,7 @@ go 1.26.6
 require (
 	github.com/stretchr/testify v1.10.0
 	github.com/weszeloos/spork v0.0.0-00010101000000-000000000000
+	github.com/weszeloos/sprocketry v0.0.0-00010101000000-000000000000
 )
 
 require (
@@ -14,9 +15,11 @@ require (
 	github.com/mattn/go-isatty v0.0.20 // indirect
 	github.com/pmezard/go-difflib v1.0.1-0.20181226105442-5d4384ee4fb2 // indirect
 	github.com/rs/zerolog v1.35.1 // indirect
-	github.com/stretchr/objx v0.5.2 // indirect
 	golang.org/x/sys v0.49.0 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 )
 
-replace github.com/weszeloos/spork => ../spork
+replace (
+	github.com/weszeloos/spork => ../spork
+	github.com/weszeloos/sprocketry => ../sprocketry
+)

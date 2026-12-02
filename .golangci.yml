@@ -229,13 +229,9 @@ linters:
       multi-func: false
     wrapcheck:
       ignore-package-globs:
-        - github.com/weszeloos/spork/pkg/errors
-        - github.com/weszeloos/spork/pkg/money
-        - github.com/weszeloos/spork/pkg/unit
-        - github.com/weszeloos/spork/pkg/ring
-        - github.com/weszeloos/breadbored/internal/workbench/model
-        - github.com/weszeloos/breadbored/internal/workbench/repository
-        - github.com/weszeloos/breadbored/internal/workbench/service
+        - github.com/weszeloos/spork/pkg/*
+        - github.com/weszeloos/sprocketry/pkg/*
+        - github.com/weszeloos/breadbored/internal/*
       ignore-sigs:
         - .Errorf(
         - errors.New(
@@ -246,6 +242,10 @@ linters:
       branch-max-lines: 2
   exclusions:
     rules:
+      - linters:
+          - mnd
+          - funlen
+        path: internal/catalog/defaults\.go
       - linters:
           - dupl
           - errcheck
