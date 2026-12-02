@@ -119,9 +119,15 @@ func (a *App) StepFrame(dt time.Duration, poll func(input.Binding) bool) error {
 	return a.scenes.Update(dt)
 }
 
-// HandleTap dispatches a screen-space finger tap or mouse click against HUD hitboxes.
+// HandleTap dispatches a screen-space finger tap or mouse click against HUD and scope hitboxes.
 func (a *App) HandleTap(pt spatial.Vec2) ui.HitResult {
 	lay := ui.ComputeLayout(float64(a.width), float64(a.height))
+	if ch, ok := a.scope.HitTest(pt, lay.ScopeRect); ok {
+		a.scope.ToggleChannel(ch)
+
+		return ui.HitResult{Kind: ui.HitNone}
+	}
+
 	hit := a.hud.HitTest(pt, a.sess, lay)
 
 	switch hit.Kind {
