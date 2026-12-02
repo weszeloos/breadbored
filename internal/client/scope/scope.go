@@ -532,6 +532,11 @@ func rightPanelControls(right spatial.Rect) []BezelControl {
 	persCX := x + w*0.24
 	illumCX := x + w*0.58
 
+	if tall {
+		persCX = x + w*0.26
+		illumCX = x + w*0.72
+	}
+
 	return []BezelControl{
 		{
 			Hit:  ControlHit{Kind: ControlTimebase},

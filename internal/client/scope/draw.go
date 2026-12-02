@@ -464,15 +464,17 @@ func (w *Widget) screenBaseColor() color.RGBA {
 	}
 }
 
-// litScreenColor applies the 5-step ILLUM rotary dial (OFF -> MAX) to the analog CRT glass flood,
-// independent of PERS so persistence trails stay clean while backlight intensity dials up smoothly.
+// litScreenColor multiplies the 5-step ILLUM dial (OFF -> MAX) with the PERS phosphor-flood lift
+// (FAST -> P31 -> LONG), matching real variable-persistence analog storage CRTs.
 func (w *Widget) litScreenColor() color.RGBA {
 	base := w.screenBaseColor()
 	if w.theme == ThemeDigitalDSO {
 		return base
 	}
 
-	flood := [illumSteps]float64{0.42, 0.72, 1.0, 1.55, 2.25}[w.illumIdx]
+	illumMul := [illumSteps]float64{0.42, 0.72, 1.0, 1.55, 2.25}[w.illumIdx]
+	persMul := [optionCount3]float64{1.0, 1.18, 1.42}[w.persistIdx]
+	flood := illumMul * persMul
 
 	return color.RGBA{
 		R: scaleByte(base.R, flood),
