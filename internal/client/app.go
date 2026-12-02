@@ -4,6 +4,7 @@ package client
 
 import (
 	"fmt"
+	"path/filepath"
 	"time"
 
 	"github.com/hajimehoshi/ebiten/v2"
@@ -23,18 +24,24 @@ import (
 
 // App implements ebiten.Game for the interactive 60 FPS breadbored workbench.
 type App struct {
-	sess        *session.Session
-	vp          *render.Viewport
-	scope       *scope.Widget
-	hud         *ui.HUD
-	audio       *clientaudio.LabController
-	router      *input.Router
-	scenes      *scene.Stack
-	touchIDs    []ebiten.TouchID
-	onSave      func()
-	autoSaveAcc time.Duration
-	width       int
-	height      int
+	sess               *session.Session
+	vp                 *render.Viewport
+	scope              *scope.Widget
+	hud                *ui.HUD
+	audio              *clientaudio.LabController
+	router             *input.Router
+	scenes             *scene.Stack
+	touchIDs           []ebiten.TouchID
+	onSave             func()
+	autoSaveAcc        time.Duration
+	screenshotDir      string
+	pendingShotPath    string
+	autoShotPath       string
+	autoShotFramesLeft int
+	exitAfterAutoShot  bool
+	shouldExit         bool
+	width              int
+	height             int
 }
 
 const (
@@ -47,6 +54,7 @@ const (
 	actJumpHour      input.Action = "jump_hour"
 	actOverride      input.Action = "toggle_override"
 	actCertify       input.Action = "certify_epoch"
+	actScreenshot    input.Action = "screenshot"
 	jumpDuration                  = 60 * time.Second
 	jumpMaxSteps                  = 120
 	autoSaveInterval              = 10 * time.Second
@@ -86,9 +94,34 @@ func (a *App) SetOnSave(fn func()) {
 	a.onSave = fn
 }
 
+// SetScreenshotDir configures the directory used when pressing the S screenshot hotkey.
+func (a *App) SetScreenshotDir(dir string) {
+	a.screenshotDir = dir
+}
+
+// ScheduleAutoScreenshot captures the rendered frame to path after afterFrames ticks,
+// optionally terminating the Ebitengine loop cleanly right after saving.
+func (a *App) ScheduleAutoScreenshot(path string, afterFrames int, exitAfter bool) {
+	a.autoShotPath = path
+	a.autoShotFramesLeft = max(1, afterFrames)
+	a.exitAfterAutoShot = exitAfter
+}
+
 // Update advances one 60 Hz Ebitengine tick using live keyboard, mouse, and touch input.
 func (a *App) Update() error {
+	if a.shouldExit {
+		return ebiten.Termination
+	}
+
 	a.pollPointerTaps()
+
+	if a.autoShotPath != "" && a.autoShotFramesLeft > 0 {
+		a.autoShotFramesLeft--
+		if a.autoShotFramesLeft == 0 {
+			a.pendingShotPath = a.autoShotPath
+			a.autoShotPath = ""
+		}
+	}
 
 	return a.StepFrame(loop.DefaultFixedDT, nil)
 }
@@ -161,6 +194,19 @@ func (a *App) Draw(screen *ebiten.Image) {
 	a.scope.Draw(screen, a.sess.Diagnostics(), lay.ScopeRect)
 	a.hud.Draw(screen, a.sess, lay)
 	a.scenes.Draw(screen)
+
+	if a.pendingShotPath != "" {
+		path := a.pendingShotPath
+		a.pendingShotPath = ""
+
+		if err := saveImagePNG(screen, path); err == nil {
+			a.vp.SpawnCreditPopup("SAVED PNG")
+		}
+
+		if a.exitAfterAutoShot {
+			a.shouldExit = true
+		}
+	}
 }
 
 // Layout adapts logical canvas dimensions to the OS or mobile browser viewport size.
@@ -215,9 +261,17 @@ func (a *App) handleActions() {
 	}
 
 	if a.router.JustPressed(actCertify) {
-		if _, err := a.sess.CertifyEpoch(); err == nil {
-			a.triggerSave()
+		a.certifyEpoch()
+	}
+
+	if a.router.JustPressed(actScreenshot) {
+		dir := a.screenshotDir
+		if dir == "" {
+			dir = "screenshots"
 		}
+
+		name := fmt.Sprintf("breadbored_%s.png", time.Now().Format("2006-01-02_150405"))
+		a.pendingShotPath = filepath.Join(dir, name)
 	}
 
 	for i := range hotkeySlots {
@@ -284,6 +338,7 @@ func buildInputRouter() *input.Router {
 	r.Bind(actJumpHour, input.Binding{Keys: []ebiten.Key{ebiten.KeyJ}})
 	r.Bind(actOverride, input.Binding{Keys: []ebiten.Key{ebiten.KeyO}})
 	r.Bind(actCertify, input.Binding{Keys: []ebiten.Key{ebiten.KeyC}})
+	r.Bind(actScreenshot, input.Binding{Keys: []ebiten.Key{ebiten.KeyS}})
 
 	digitKeys := [hotkeySlots]ebiten.Key{
 		ebiten.KeyDigit1, ebiten.KeyDigit2, ebiten.KeyDigit3,

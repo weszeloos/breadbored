@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"flag"
 	"os"
 	"time"
 
@@ -16,23 +17,33 @@ import (
 )
 
 const (
-	defaultRigID   = "workbench-bit0"
-	defaultRigName = "Bit 0 Prototype Breadboard"
-	defaultSlotKey = "primary.save"
-	windowTitle    = "breadbored — Jump hours, quiet wires."
-	simTicksPerSec = 10
+	defaultRigID        = "workbench-bit0"
+	defaultRigName      = "Bit 0 Prototype Breadboard"
+	defaultSlotKey      = "primary.save"
+	defaultShotDir      = "/Users/weszeloos/idle/screenshots"
+	defaultShotFrames   = 45
+	autoShotWarmup      = 30 * time.Second
+	autoShotWarmupSteps = 60
+	windowTitle         = "breadbored — Jump hours, quiet wires."
+	simTicksPerSec      = 10
 )
 
 func main() {
 	ctx := context.Background()
 
-	if err := runClient(ctx); err != nil {
+	shotPath := flag.String("screenshot", "", "capture a PNG screenshot to this path and exit")
+	shotFrames := flag.Int("screenshot-frames", defaultShotFrames, "frames to render before auto-screenshot")
+	shotDir := flag.String("screenshot-dir", defaultShotDir, "directory for S-key screenshots")
+
+	flag.Parse()
+
+	if err := runClient(ctx, *shotPath, *shotFrames, *shotDir); err != nil {
 		log.Error(ctx, err, "breadbored client exited with error")
 		os.Exit(1)
 	}
 }
 
-func runClient(ctx context.Context) error {
+func runClient(ctx context.Context, shotPath string, shotFrames int, shotDir string) error {
 	clk := chrono.NewSystemClock()
 
 	sess, err := session.New(session.Config{
@@ -61,6 +72,13 @@ func runClient(ctx context.Context) error {
 	app.SetOnSave(func() {
 		_ = store.Save(ctx, defaultSlotKey, sess)
 	})
+	app.SetScreenshotDir(shotDir)
+
+	if shotPath != "" {
+		_, _ = sess.JumpHours(autoShotWarmup, autoShotWarmupSteps)
+
+		app.ScheduleAutoScreenshot(shotPath, shotFrames, true)
+	}
 
 	ebiten.SetWindowSize(client.DefaultWidth, client.DefaultHeight)
 	ebiten.SetWindowTitle(windowTitle)
