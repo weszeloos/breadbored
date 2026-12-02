@@ -14,6 +14,15 @@ import (
 	"github.com/weszeloos/sprocketry/pkg/spatial"
 )
 
+type faceplatePalette struct {
+	fill         color.RGBA
+	border       color.RGBA
+	rule         color.RGBA
+	labelPrimary color.RGBA
+	labelMuted   color.RGBA
+	hoodOuter    color.RGBA
+}
+
 // Draw renders the vintage OSC-457b instrument chassis, left/right control panels,
 // and recessed 5:4 CRT phosphor display onto dst.
 func (w *Widget) Draw(dst *ebiten.Image, bench *diagnostics.Bench, bounds spatial.Rect) {
@@ -21,9 +30,7 @@ func (w *Widget) Draw(dst *ebiten.Image, bench *diagnostics.Bench, bounds spatia
 		return
 	}
 
-	// Vintage brushed slate-aluminum instrument faceplate.
-	faceplateFill := color.RGBA{R: 38, G: 43, B: 50, A: 255}
-	faceplateBorder := color.RGBA{R: 98, G: 108, B: 122, A: 255}
+	pal := w.faceplatePalette()
 
 	vector.FillRect(
 		dst,
@@ -31,7 +38,7 @@ func (w *Widget) Draw(dst *ebiten.Image, bench *diagnostics.Bench, bounds spatia
 		float32(bounds.Min.Y),
 		float32(bounds.Width()),
 		float32(bounds.Height()),
-		faceplateFill,
+		pal.fill,
 		false,
 	)
 	vector.StrokeRect(
@@ -40,8 +47,8 @@ func (w *Widget) Draw(dst *ebiten.Image, bench *diagnostics.Bench, bounds spatia
 		float32(bounds.Min.Y),
 		float32(bounds.Width()),
 		float32(bounds.Height()),
-		borderStrokeWidth,
-		faceplateBorder,
+		borderStrokeWidth*1.4,
+		pal.border,
 		false,
 	)
 
@@ -49,6 +56,29 @@ func (w *Widget) Draw(dst *ebiten.Image, bench *diagnostics.Bench, bounds spatia
 	w.drawCRT(dst, bench, reg.crt)
 	w.drawLeftPanel(dst, bench, reg.left)
 	w.drawRightPanel(dst, reg.right)
+}
+
+func (w *Widget) faceplatePalette() faceplatePalette {
+	if w.theme == ThemeDigitalDSO {
+		return faceplatePalette{
+			fill:         color.RGBA{R: 34, G: 39, B: 46, A: 255},
+			border:       color.RGBA{R: 88, G: 102, B: 118, A: 255},
+			rule:         color.RGBA{R: 58, G: 66, B: 78, A: 255},
+			labelPrimary: color.RGBA{R: 195, G: 208, B: 222, A: 255},
+			labelMuted:   color.RGBA{R: 140, G: 158, B: 176, A: 255},
+			hoodOuter:    color.RGBA{R: 158, G: 162, B: 156, A: 255},
+		}
+	}
+
+	// Authentic vintage laboratory putty-cream enamel with dark charcoal silkscreen lettering.
+	return faceplatePalette{
+		fill:         color.RGBA{R: 204, G: 200, B: 188, A: 255},
+		border:       color.RGBA{R: 62, G: 66, B: 72, A: 255},
+		rule:         color.RGBA{R: 142, G: 138, B: 126, A: 255},
+		labelPrimary: color.RGBA{R: 28, G: 32, B: 38, A: 255},
+		labelMuted:   color.RGBA{R: 72, G: 76, B: 82, A: 255},
+		hoodOuter:    color.RGBA{R: 42, G: 46, B: 52, A: 255},
+	}
 }
 
 func (w *Widget) drawCRT(dst *ebiten.Image, bench *diagnostics.Bench, crtRect spatial.Rect) {
@@ -75,7 +105,7 @@ func (w *Widget) drawCRT(dst *ebiten.Image, bench *diagnostics.Bench, crtRect sp
 	if w.theme == ThemeDigitalDSO {
 		drawDSOBezel(dst, crtRect)
 	} else {
-		drawCRTHood(dst, crtRect)
+		drawCRTHood(dst, crtRect, w.faceplatePalette().hoodOuter)
 	}
 }
 
@@ -291,14 +321,17 @@ func (w *Widget) drawLeftPanel(dst *ebiten.Image, bench *diagnostics.Bench, left
 		return
 	}
 
+	pal := w.faceplatePalette()
+
 	w.drawText(
 		dst,
 		"OSC-457b  VERTICAL",
 		left.Min.X+panelPadding,
 		left.Min.Y+8,
 		fontSmall,
-		color.RGBA{R: 195, G: 208, B: 222, A: 255},
+		pal.labelPrimary,
 	)
+	vector.StrokeLine(dst, float32(left.Min.X+panelPadding), float32(left.Min.Y+22), float32(left.Max.X-panelPadding), float32(left.Min.Y+22), 1.0, pal.rule, false)
 
 	summary := bench.Summary()
 
@@ -323,12 +356,11 @@ func (w *Widget) drawLeftPanel(dst *ebiten.Image, bench *diagnostics.Bench, left
 }
 
 func (w *Widget) drawExpandedStats(dst *ebiten.Image, sum diagnostics.TelemetrySummary, left spatial.Rect) {
+	pal := w.faceplatePalette()
 	x := left.Min.X + panelPadding + 16
 	y := left.Min.Y + 166
-	hdrCol := color.RGBA{R: 155, G: 175, B: 192, A: 255}
-	valCol := color.RGBA{R: 210, G: 230, B: 238, A: 255}
 
-	w.drawText(dst, "TELEMETRY DISPERSION", x, y, fontTiny, hdrCol)
+	w.drawText(dst, "TELEMETRY DISPERSION", x, y, fontTiny, pal.labelMuted)
 
 	lines := []string{
 		fmt.Sprintf("PWR  avg %.2fW  pk %.2fW", sum.Power.Mean, sum.Power.PeakToPeak),
@@ -338,7 +370,7 @@ func (w *Widget) drawExpandedStats(dst *ebiten.Image, sum diagnostics.TelemetryS
 	}
 
 	for i, line := range lines {
-		w.drawText(dst, line, x, y+18+float64(i)*18, fontSmall, valCol)
+		w.drawText(dst, line, x, y+18+float64(i)*18, fontSmall, pal.labelPrimary)
 	}
 }
 
@@ -347,29 +379,34 @@ func (w *Widget) drawRightPanel(dst *ebiten.Image, right spatial.Rect) {
 		return
 	}
 
+	pal := w.faceplatePalette()
+
 	w.drawText(
 		dst,
 		"HORIZONTAL / TRIG",
 		right.Min.X+panelPadding,
 		right.Min.Y+8,
 		fontSmall,
-		color.RGBA{R: 195, G: 208, B: 222, A: 255},
+		pal.labelPrimary,
 	)
+	vector.StrokeLine(dst, float32(right.Min.X+panelPadding), float32(right.Min.Y+22), float32(right.Max.X-panelPadding), float32(right.Min.Y+22), 1.0, pal.rule, false)
 
-	// Green POWER + blinking TRIG'D LEDs.
+	// Green POWER + blinking TRIG'D LEDs with dark bezels so they pop on cream and dark faceplates.
 	trigOn := !w.holdFrozen && math.Sin(w.phase*1.2) > -0.3
 
 	trigCol := color.RGBA{R: 30, G: 75, B: 48, A: 255}
 	if trigOn {
-		trigCol = color.RGBA{R: 70, G: 255, B: 140, A: 255}
+		trigCol = color.RGBA{R: 50, G: 225, B: 115, A: 255}
 	}
 
-	vector.FillCircle(dst, float32(right.Max.X-58), float32(right.Min.Y+13), 3.2, trigCol, true)
-	w.drawText(dst, "TRIG", right.Max.X-51, right.Min.Y+8, fontTiny, color.RGBA{R: 150, G: 215, B: 175, A: 255})
+	vector.FillCircle(dst, float32(right.Max.X-58), float32(right.Min.Y+13), 4.2, color.RGBA{R: 32, G: 36, B: 42, A: 255}, true)
+	vector.FillCircle(dst, float32(right.Max.X-58), float32(right.Min.Y+13), 3.0, trigCol, true)
+	w.drawText(dst, "TRIG", right.Max.X-51, right.Min.Y+8, fontTiny, pal.labelPrimary)
 
 	// Power LED on lower-right corner.
-	vector.FillCircle(dst, float32(right.Max.X-46), float32(right.Max.Y-22), 4.0, color.RGBA{R: 110, G: 245, B: 95, A: 255}, true)
-	w.drawText(dst, "PWR", right.Max.X-38, right.Max.Y-27, fontTiny, color.RGBA{R: 185, G: 215, B: 185, A: 255})
+	vector.FillCircle(dst, float32(right.Max.X-46), float32(right.Max.Y-22), 5.0, color.RGBA{R: 32, G: 36, B: 42, A: 255}, true)
+	vector.FillCircle(dst, float32(right.Max.X-46), float32(right.Max.Y-22), 3.6, color.RGBA{R: 75, G: 230, B: 85, A: 255}, true)
+	w.drawText(dst, "PWR", right.Max.X-38, right.Max.Y-27, fontTiny, pal.labelPrimary)
 
 	dialR := knobRadiusLarge
 	if right.Height() >= 340 {
@@ -382,15 +419,17 @@ func (w *Widget) drawRightPanel(dst *ebiten.Image, right spatial.Rect) {
 }
 
 func (w *Widget) drawRightPanelControl(dst *ebiten.Image, ctrl BezelControl, dialR float64) {
+	pal := w.faceplatePalette()
+
 	switch ctrl.Hit.Kind {
 	case ControlTimebase:
 		drawLargeDualDial(dst, ctrl.Rect.Center().X, ctrl.Rect.Center().Y, dialR, knobAngle(w.timebaseIdx))
-		w.drawText(dst, "TIME/DIV", ctrl.Rect.Center().X-24, ctrl.Rect.Max.Y-2, fontTiny, color.RGBA{R: 180, G: 192, B: 206, A: 255})
+		w.drawText(dst, "TIME/DIV", ctrl.Rect.Center().X-24, ctrl.Rect.Max.Y-2, fontTiny, pal.labelPrimary)
 	case ControlHold:
 		w.drawPillButton(dst, ctrl.Rect, "TRIG: "+w.HoldLabel(), w.holdFrozen, color.RGBA{R: 245, G: 95, B: 95, A: 255})
 	case ControlIllum:
 		drawRotaryKnob(dst, ctrl.Rect.Center().X, ctrl.Rect.Center().Y, knobRadiusSmall, knobAngleStep(w.illumIdx, illumSteps))
-		w.drawText(dst, "ILLUM: "+w.IllumLabel(), ctrl.Rect.Center().X-28, ctrl.Rect.Center().Y+knobRadiusSmall+3, fontTiny, color.RGBA{R: 180, G: 192, B: 206, A: 255})
+		w.drawText(dst, "ILLUM: "+w.IllumLabel(), ctrl.Rect.Center().X-28, ctrl.Rect.Center().Y+knobRadiusSmall+3, fontTiny, pal.labelPrimary)
 	case ControlMaximize:
 		maxLabel := "VIEW: MAX"
 		if w.expanded {
@@ -403,10 +442,10 @@ func (w *Widget) drawRightPanelControl(dst *ebiten.Image, ctrl BezelControl, dia
 	case ControlPersist:
 		if w.theme == ThemeDigitalDSO {
 			drawDisabledKnob(dst, ctrl.Rect.Center().X, ctrl.Rect.Center().Y, knobRadiusSmall)
-			w.drawText(dst, "PERS: N/A", ctrl.Rect.Center().X-26, ctrl.Rect.Center().Y+knobRadiusSmall+3, fontTiny, color.RGBA{R: 95, G: 104, B: 116, A: 255})
+			w.drawText(dst, "PERS: N/A", ctrl.Rect.Center().X-26, ctrl.Rect.Center().Y+knobRadiusSmall+3, fontTiny, pal.labelMuted)
 		} else {
 			drawRotaryKnob(dst, ctrl.Rect.Center().X, ctrl.Rect.Center().Y, knobRadiusSmall, knobAngle(w.persistIdx))
-			w.drawText(dst, "PERS: "+w.PersistLabel(), ctrl.Rect.Center().X-26, ctrl.Rect.Center().Y+knobRadiusSmall+3, fontTiny, color.RGBA{R: 180, G: 192, B: 206, A: 255})
+			w.drawText(dst, "PERS: "+w.PersistLabel(), ctrl.Rect.Center().X-26, ctrl.Rect.Center().Y+knobRadiusSmall+3, fontTiny, pal.labelPrimary)
 		}
 	case ControlNone, ControlChannel, ControlCoupling, ControlGain:
 		// Handled on left panel.
@@ -451,8 +490,9 @@ func (w *Widget) drawPillButton(dst *ebiten.Image, r spatial.Rect, label string,
 }
 
 func (w *Widget) drawBNCJack(dst *ebiten.Image, cx, cy float64) {
-	vector.FillCircle(dst, float32(cx), float32(cy), 5.0, color.RGBA{R: 135, G: 145, B: 158, A: 255}, true)
-	vector.FillCircle(dst, float32(cx), float32(cy), 2.5, color.RGBA{R: 22, G: 26, B: 30, A: 255}, true)
+	vector.FillCircle(dst, float32(cx), float32(cy), 5.6, color.RGBA{R: 52, G: 56, B: 62, A: 255}, true)
+	vector.FillCircle(dst, float32(cx), float32(cy), 4.4, color.RGBA{R: 172, G: 178, B: 186, A: 255}, true)
+	vector.FillCircle(dst, float32(cx), float32(cy), 2.2, color.RGBA{R: 22, G: 26, B: 30, A: 255}, true)
 }
 
 func (w *Widget) ensureCRTResources(cw, ch int) {
@@ -632,12 +672,11 @@ func (w *Widget) gainMultiplier() float64 {
 	return gains[w.gainIdx]
 }
 
-func drawCRTHood(dst *ebiten.Image, r spatial.Rect) {
-	// Warm-grey molded CRT bezel hood + deep black inner shadow lip + 4 slotted corner screws.
-	hoodOuter := color.RGBA{R: 158, G: 162, B: 156, A: 255}
+func drawCRTHood(dst *ebiten.Image, r spatial.Rect, hoodOuter color.RGBA) {
+	// Molded CRT bezel hood + deep black inner shadow lip + 4 slotted corner screws.
 	hoodInner := color.RGBA{R: 8, G: 12, B: 14, A: 255}
 
-	vector.StrokeRect(dst, float32(r.Min.X-4), float32(r.Min.Y-4), float32(r.Width()+8), float32(r.Height()+8), 4.0, hoodOuter, false)
+	vector.StrokeRect(dst, float32(r.Min.X-4), float32(r.Min.Y-4), float32(r.Width()+8), float32(r.Height()+8), 4.5, hoodOuter, false)
 	vector.StrokeRect(dst, float32(r.Min.X), float32(r.Min.Y), float32(r.Width()), float32(r.Height()), 2.5, hoodInner, false)
 
 	corners := [4]spatial.Vec2{
