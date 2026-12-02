@@ -135,12 +135,13 @@ func (w *Widget) drawChannelTrace(dst *ebiten.Image, bench *diagnostics.Bench, c
 
 	n := len(pts)
 	gainMul := w.gainMultiplier()
-	rippleAmp := float32((1.5 + w.noiseLevel*5.5) * gainMul)
+	rippleAmp := float32((0.65 + w.noiseLevel*2.6) * gainMul)
 	freq := 0.48 + float64(cfg.Channel)*0.21
 	midY := float32(bounds.Center().Y)
 
-	var prevX, prevY float32
+	var prevX, prevY, beamX, beamY float32
 
+	bestBeamDist := 2.0
 	traceCol := w.channelColor(cfg)
 
 	for i := range n {
@@ -150,15 +151,23 @@ func (w *Widget) drawChannelTrace(dst *ebiten.Image, bench *diagnostics.Bench, c
 		ripple := float32(math.Sin(w.phase+float64(i)*freq*w.clockFactor)+0.35*math.Sin(w.phase*2.3-float64(i)*1.7)) * rippleAmp
 		y := clampF32(baseY+ripple, float32(bounds.Min.Y+4), float32(bounds.Max.Y-4))
 
+		if d := math.Abs(tx - w.sweepPos); d < bestBeamDist {
+			bestBeamDist = d
+			beamX = x
+			beamY = y
+		}
+
 		if i > 0 {
-			w.drawTraceSegment(dst, prevX, prevY, x, y, traceCol)
+			w.drawTraceSegment(dst, prevX, prevY, x, y, tx, traceCol)
 		}
 
 		prevX = x
 		prevY = y
 	}
 
-	w.drawBeamHead(dst, prevX, prevY, traceCol)
+	if w.theme != ThemeDigitalDSO {
+		w.drawBeamHead(dst, beamX, beamY, traceCol)
+	}
 }
 
 func (w *Widget) sampleDisplayY(rawY float32, ch Channel, midY float32, gainMul float64) float32 {
@@ -173,36 +182,44 @@ func (w *Widget) sampleDisplayY(rawY float32, ch Channel, midY float32, gainMul 
 	return rawY
 }
 
-func (w *Widget) drawTraceSegment(dst *ebiten.Image, x1, y1, x2, y2 float32, traceCol color.RGBA) {
+func (w *Widget) drawTraceSegment(dst *ebiten.Image, x1, y1, x2, y2 float32, tx float64, traceCol color.RGBA) {
 	if w.theme == ThemeDigitalDSO {
 		vector.StrokeLine(dst, x1, y1, x2, y2, 1.8, traceCol, true)
 
 		return
 	}
 
-	outerGlow := color.NRGBA{R: traceCol.R, G: traceCol.G, B: traceCol.B, A: 195}
-	hotCore := color.RGBA{
+	age := math.Mod(w.sweepPos-tx+1.0, 1.0)
+	decayRate := [optionCount3]float64{3.6, 1.85, 0.75}[w.persistIdx]
+	intensity := 0.14 + 0.86*math.Exp(-age*decayRate)
+
+	outerA := scaleByte(215, intensity)
+	coreA := scaleByte(255, intensity*intensity)
+
+	outerGlow := color.NRGBA{R: traceCol.R, G: traceCol.G, B: traceCol.B, A: outerA}
+	hotCore := color.NRGBA{
 		R: traceCol.R/3 + 170,
 		G: traceCol.G/3 + 170,
 		B: traceCol.B/3 + 170,
-		A: 255,
+		A: coreA,
 	}
 
-	vector.StrokeLine(dst, x1, y1, x2, y2, traceStrokeWidth*2.0, outerGlow, true)
+	vector.StrokeLine(dst, x1, y1, x2, y2, traceStrokeWidth*1.85, outerGlow, true)
 	vector.StrokeLine(dst, x1, y1, x2, y2, traceStrokeWidth*0.75, hotCore, true)
 }
 
 func (w *Widget) drawBeamHead(dst *ebiten.Image, x, y float32, traceCol color.RGBA) {
-	if w.theme == ThemeDigitalDSO {
-		vector.FillCircle(dst, x, y, 2.2, traceCol, true)
-
-		return
+	outerBloom := color.NRGBA{R: traceCol.R, G: traceCol.G, B: traceCol.B, A: 90}
+	innerFlare := color.NRGBA{
+		R: traceCol.R/2 + 127,
+		G: traceCol.G/2 + 127,
+		B: traceCol.B/2 + 127,
+		A: 215,
 	}
+	core := color.RGBA{R: 255, G: 255, B: 255, A: 255}
 
-	halo := color.NRGBA{R: traceCol.R, G: traceCol.G, B: traceCol.B, A: 150}
-	core := color.RGBA{R: 245, G: 255, B: 252, A: 255}
-
-	vector.FillCircle(dst, x, y, beamHaloRadius, halo, true)
+	vector.FillCircle(dst, x, y, beamHaloRadius*1.75, outerBloom, true)
+	vector.FillCircle(dst, x, y, beamHaloRadius*0.95, innerFlare, true)
 	vector.FillCircle(dst, x, y, beamHeadRadius, core, true)
 }
 
@@ -384,8 +401,13 @@ func (w *Widget) drawRightPanelControl(dst *ebiten.Image, ctrl BezelControl, dia
 	case ControlTheme:
 		w.drawPillButton(dst, ctrl.Rect, "DISP: "+w.ThemeLabel(), w.theme == ThemeDigitalDSO, color.RGBA{R: 185, G: 145, B: 255, A: 255})
 	case ControlPersist:
-		drawRotaryKnob(dst, ctrl.Rect.Center().X, ctrl.Rect.Center().Y, knobRadiusSmall, knobAngle(w.persistIdx))
-		w.drawText(dst, "PERS: "+w.PersistLabel(), ctrl.Rect.Center().X-26, ctrl.Rect.Center().Y+knobRadiusSmall+3, fontTiny, color.RGBA{R: 180, G: 192, B: 206, A: 255})
+		if w.theme == ThemeDigitalDSO {
+			drawDisabledKnob(dst, ctrl.Rect.Center().X, ctrl.Rect.Center().Y, knobRadiusSmall)
+			w.drawText(dst, "PERS: N/A", ctrl.Rect.Center().X-26, ctrl.Rect.Center().Y+knobRadiusSmall+3, fontTiny, color.RGBA{R: 95, G: 104, B: 116, A: 255})
+		} else {
+			drawRotaryKnob(dst, ctrl.Rect.Center().X, ctrl.Rect.Center().Y, knobRadiusSmall, knobAngle(w.persistIdx))
+			w.drawText(dst, "PERS: "+w.PersistLabel(), ctrl.Rect.Center().X-26, ctrl.Rect.Center().Y+knobRadiusSmall+3, fontTiny, color.RGBA{R: 180, G: 192, B: 206, A: 255})
+		}
 	case ControlNone, ControlChannel, ControlCoupling, ControlGain:
 		// Handled on left panel.
 	}
@@ -599,7 +621,7 @@ func (w *Widget) timebaseSampleLimit() int {
 }
 
 func (w *Widget) persistFadeAlpha() uint8 {
-	alphas := [optionCount3]uint8{96, 42, 16}
+	alphas := [optionCount3]uint8{155, 88, 42}
 
 	return alphas[w.persistIdx]
 }
@@ -654,6 +676,12 @@ func drawRotaryKnob(dst *ebiten.Image, cx, cy, radius, angle float64) {
 	py := cy + sin*(radius-3)
 
 	vector.StrokeLine(dst, float32(cx), float32(cy), float32(px), float32(py), 2.2, color.RGBA{R: 240, G: 245, B: 250, A: 255}, true)
+}
+
+func drawDisabledKnob(dst *ebiten.Image, cx, cy, radius float64) {
+	vector.FillCircle(dst, float32(cx), float32(cy), float32(radius), color.RGBA{R: 28, G: 31, B: 36, A: 255}, true)
+	vector.StrokeCircle(dst, float32(cx), float32(cy), float32(radius), 1.4, color.RGBA{R: 68, G: 74, B: 84, A: 255}, true)
+	vector.StrokeLine(dst, float32(cx-radius*0.45), float32(cy), float32(cx+radius*0.45), float32(cy), 1.4, color.RGBA{R: 82, G: 90, B: 100, A: 255}, true)
 }
 
 func drawDashedCursor(dst *ebiten.Image, b spatial.Rect, y float64, col color.Color) {

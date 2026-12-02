@@ -79,6 +79,7 @@ type Widget struct {
 	holdFrozen  bool
 	expanded    bool
 	phase       float64
+	sweepPos    float64
 	noiseLevel  float64
 	clockFactor float64
 }
@@ -179,6 +180,7 @@ func NewWidget() *Widget {
 		gainIdx:     1, // 1x calibrated vertical scale
 		illumIdx:    2, // MED
 		theme:       ThemeTealCRT,
+		sweepPos:    0.62,
 		noiseLevel:  0.15,
 		clockFactor: 1.0,
 		channels: [channelCount]ChannelConfig{
@@ -232,6 +234,9 @@ func (w *Widget) Update(dt float64, eq physics.Equilibrium) {
 
 	w.clockFactor = max(1.0, math.Log10(max(10.0, eq.EffectiveClockHz/100_000.0)))
 	w.phase = math.Mod(w.phase+rippleBaseSpeed*w.clockFactor*dt, twoPi)
+
+	sweepRate := [optionCount3]float64{1.55, 0.88, 0.44}[w.timebaseIdx]
+	w.sweepPos = math.Mod(w.sweepPos+sweepRate*dt, 1.0)
 
 	baseNoise := max(0.08, (1.0-eq.SignalIntegrity)*1.6)
 	if eq.OperatingState == physics.StateThermalThrottle || eq.OperatingState == physics.StatePolyfuseClamped {
@@ -424,6 +429,10 @@ func (w *Widget) HitTest(pt spatial.Vec2, bounds spatial.Rect) ControlHit {
 
 // ApplyControl executes a ControlHit against the scope state.
 func (w *Widget) ApplyControl(hit ControlHit) bool {
+	if hit.Kind == ControlPersist && w.theme == ThemeDigitalDSO {
+		return false
+	}
+
 	if hit.Kind == ControlChannel {
 		w.ToggleChannel(hit.Channel)
 
