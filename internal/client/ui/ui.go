@@ -88,7 +88,7 @@ const (
 const (
 	topBarLandscapeH = 48.0
 	topBarPortraitH  = 74.0
-	scopeLandscapeH  = 186.0
+	scopeLandscapeH  = 224.0
 	drawerLandscapeW = 380.0
 	panelPadding     = 10.0
 	tabBarHeight     = 34.0

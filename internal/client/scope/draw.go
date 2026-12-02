@@ -1,0 +1,492 @@
+package scope
+
+import (
+	"fmt"
+	"image/color"
+	"math"
+
+	"github.com/hajimehoshi/ebiten/v2"
+	"github.com/hajimehoshi/ebiten/v2/text/v2"
+	"github.com/hajimehoshi/ebiten/v2/vector"
+	"github.com/weszeloos/breadbored/internal/diagnostics"
+	"github.com/weszeloos/spork/pkg/ring"
+	"github.com/weszeloos/sprocketry/pkg/ebitkit/plot"
+	"github.com/weszeloos/sprocketry/pkg/spatial"
+)
+
+// Draw renders the vintage OSC-457b instrument chassis, left/right control panels,
+// and recessed 5:4 CRT phosphor display onto dst.
+func (w *Widget) Draw(dst *ebiten.Image, bench *diagnostics.Bench, bounds spatial.Rect) {
+	if dst == nil || bench == nil || bounds.Width() < 40 || bounds.Height() < 40 {
+		return
+	}
+
+	// Vintage brushed slate-aluminum instrument faceplate.
+	faceplateFill := color.RGBA{R: 38, G: 43, B: 50, A: 255}
+	faceplateBorder := color.RGBA{R: 98, G: 108, B: 122, A: 255}
+
+	vector.FillRect(
+		dst,
+		float32(bounds.Min.X),
+		float32(bounds.Min.Y),
+		float32(bounds.Width()),
+		float32(bounds.Height()),
+		faceplateFill,
+		false,
+	)
+	vector.StrokeRect(
+		dst,
+		float32(bounds.Min.X),
+		float32(bounds.Min.Y),
+		float32(bounds.Width()),
+		float32(bounds.Height()),
+		borderStrokeWidth,
+		faceplateBorder,
+		false,
+	)
+
+	reg := splitPanels(bounds)
+	w.drawCRT(dst, bench, reg.crt)
+	w.drawLeftPanel(dst, bench, reg.left)
+	w.drawRightPanel(dst, reg.right)
+}
+
+func (w *Widget) drawCRT(dst *ebiten.Image, bench *diagnostics.Bench, crtRect spatial.Rect) {
+	cw := max(1, int(crtRect.Width()))
+	ch := max(1, int(crtRect.Height()))
+
+	w.ensureCRTResources(cw, ch)
+
+	if !w.holdFrozen {
+		w.updateCRTBuffer(bench, cw, ch)
+	}
+
+	if w.shader != nil {
+		op := &ebiten.DrawRectShaderOptions{}
+		op.GeoM.Translate(crtRect.Min.X, crtRect.Min.Y)
+		op.Images[0] = w.crtBuf
+		dst.DrawRectShader(cw, ch, w.shader, op)
+	} else {
+		op := &ebiten.DrawImageOptions{}
+		op.GeoM.Translate(crtRect.Min.X, crtRect.Min.Y)
+		dst.DrawImage(w.crtBuf, op)
+	}
+
+	drawCRTHood(dst, crtRect)
+}
+
+func (w *Widget) updateCRTBuffer(bench *diagnostics.Bench, cw, ch int) {
+	fadeAlpha := w.persistFadeAlpha()
+
+	vector.FillRect(
+		w.crtBuf,
+		0,
+		0,
+		float32(cw),
+		float32(ch),
+		color.RGBA{R: 5, G: 22, B: 19, A: fadeAlpha},
+		false,
+	)
+
+	localBounds := spatial.NewRect(0, 0, float64(cw), float64(ch))
+	w.drawGraticule(w.crtBuf, localBounds)
+
+	if !w.acCoupled && w.channels[ChThermal].Enabled {
+		w.drawThermalCursors(w.crtBuf, localBounds)
+	}
+
+	for _, cfg := range w.channels {
+		if !cfg.Enabled {
+			continue
+		}
+
+		w.drawChannelTrace(w.crtBuf, bench, cfg, localBounds)
+	}
+
+	w.drawCRTOSD(w.crtBuf, localBounds)
+}
+
+func (w *Widget) drawChannelTrace(dst *ebiten.Image, bench *diagnostics.Bench, cfg ChannelConfig, bounds spatial.Rect) {
+	win := windowForChannel(bench, cfg.Channel)
+	pts := w.plotter.SampleWindow(win, bounds, plot.Style{
+		AutoScale: cfg.AutoScale || w.gainIdx == 0,
+		MinY:      cfg.MinY,
+		MaxY:      cfg.MaxY,
+	})
+
+	if len(pts) < 2 {
+		return
+	}
+
+	maxPts := w.timebaseSampleLimit()
+	if len(pts) > maxPts {
+		pts = pts[len(pts)-maxPts:]
+	}
+
+	n := len(pts)
+	gainMul := w.gainMultiplier()
+	rippleAmp := float32((1.5 + w.noiseLevel*5.5) * gainMul)
+	freq := 0.48 + float64(cfg.Channel)*0.21
+	midY := float32(bounds.Center().Y)
+
+	var prevX, prevY float32
+
+	for i := range n {
+		tx := float64(i) / float64(n-1)
+		x := float32(bounds.Min.X + tx*bounds.Width())
+
+		baseY := pts[i].Y
+		if w.acCoupled {
+			baseY = midY + float32(int(cfg.Channel)-1)*14.0
+		} else if w.gainIdx == 2 {
+			baseY = midY + (baseY-midY)*float32(gainMul)
+		}
+
+		ripple := float32(math.Sin(w.phase+float64(i)*freq*w.clockFactor)+0.35*math.Sin(w.phase*2.3-float64(i)*1.7)) * rippleAmp
+		y := clampF32(baseY+ripple, float32(bounds.Min.Y+4), float32(bounds.Max.Y-4))
+
+		if i > 0 {
+			vector.StrokeLine(dst, prevX, prevY, x, y, traceStrokeWidth, cfg.Color, true)
+		}
+
+		prevX = x
+		prevY = y
+	}
+
+	halo := color.RGBA{R: cfg.Color.R, G: cfg.Color.G, B: cfg.Color.B, A: 110}
+	core := color.RGBA{R: 235, G: 255, B: 245, A: 255}
+
+	vector.FillCircle(dst, prevX, prevY, beamHaloRadius, halo, true)
+	vector.FillCircle(dst, prevX, prevY, beamHeadRadius, core, true)
+}
+
+func (w *Widget) drawThermalCursors(dst *ebiten.Image, b spatial.Rect) {
+	span := thermalMaxCelsius - thermalMinCelsius
+	drawDashedCursor(
+		dst,
+		b,
+		b.Max.Y-((thermalThrottleC-thermalMinCelsius)/span)*b.Height(),
+		color.RGBA{R: 245, G: 175, B: 45, A: 130},
+	)
+	drawDashedCursor(
+		dst,
+		b,
+		b.Max.Y-((thermalCriticalC-thermalMinCelsius)/span)*b.Height(),
+		color.RGBA{R: 235, G: 65, B: 75, A: 150},
+	)
+}
+
+func (w *Widget) drawCRTOSD(dst *ebiten.Image, b spatial.Rect) {
+	osdCol := color.RGBA{R: 110, G: 245, B: 175, A: 195}
+	topLeft := fmt.Sprintf("%s %s %s", w.TimebaseLabel(), w.CouplingLabel(), w.GainLabel())
+	topRight := fmt.Sprintf("%s %s", w.HoldLabel(), w.PersistLabel())
+
+	w.drawText(dst, topLeft, b.Min.X+8, b.Min.Y+6, fontTiny, osdCol)
+	w.drawText(dst, topRight, b.Max.X-68, b.Min.Y+6, fontTiny, osdCol)
+}
+
+func (w *Widget) drawLeftPanel(dst *ebiten.Image, bench *diagnostics.Bench, left spatial.Rect) {
+	if left.Width() <= 40 {
+		return
+	}
+
+	w.drawText(
+		dst,
+		"OSC-457b  VERTICAL",
+		left.Min.X+panelPadding,
+		left.Min.Y+8,
+		fontSmall,
+		color.RGBA{R: 195, G: 208, B: 222, A: 255},
+	)
+
+	summary := bench.Summary()
+
+	for _, ctrl := range leftPanelControls(left) {
+		switch ctrl.Hit.Kind {
+		case ControlChannel:
+			w.drawBNCJack(dst, left.Min.X+12, ctrl.Rect.Center().Y)
+			w.drawChannelButton(dst, ctrl, summary)
+		case ControlCoupling:
+			w.drawPillButton(dst, ctrl.Rect, "CPL: "+w.CouplingLabel(), w.acCoupled, color.RGBA{R: 75, G: 230, B: 255, A: 255})
+		case ControlGain:
+			w.drawPillButton(dst, ctrl.Rect, "GAIN: "+w.GainLabel(), w.gainIdx > 0, color.RGBA{R: 255, G: 195, B: 60, A: 255})
+		case ControlNone, ControlTimebase, ControlHold, ControlPersist, ControlIllum:
+			// Handled on right panel.
+		}
+	}
+}
+
+func (w *Widget) drawRightPanel(dst *ebiten.Image, right spatial.Rect) {
+	if right.Width() <= 40 {
+		return
+	}
+
+	w.drawText(
+		dst,
+		"HORIZONTAL / TRIG",
+		right.Min.X+panelPadding,
+		right.Min.Y+8,
+		fontSmall,
+		color.RGBA{R: 195, G: 208, B: 222, A: 255},
+	)
+
+	// Green POWER + blinking TRIG'D LEDs.
+	trigOn := !w.holdFrozen && math.Sin(w.phase*1.2) > -0.3
+
+	trigCol := color.RGBA{R: 30, G: 75, B: 48, A: 255}
+	if trigOn {
+		trigCol = color.RGBA{R: 70, G: 255, B: 140, A: 255}
+	}
+
+	vector.FillCircle(dst, float32(right.Max.X-58), float32(right.Min.Y+13), 3.2, trigCol, true)
+	w.drawText(dst, "TRIG", right.Max.X-51, right.Min.Y+8, fontTiny, color.RGBA{R: 150, G: 215, B: 175, A: 255})
+
+	// Power LED on lower-right corner.
+	vector.FillCircle(dst, float32(right.Max.X-46), float32(right.Max.Y-22), 4.0, color.RGBA{R: 110, G: 245, B: 95, A: 255}, true)
+	w.drawText(dst, "PWR", right.Max.X-38, right.Max.Y-27, fontTiny, color.RGBA{R: 185, G: 215, B: 185, A: 255})
+
+	for _, ctrl := range rightPanelControls(right) {
+		switch ctrl.Hit.Kind {
+		case ControlTimebase:
+			drawLargeDualDial(dst, ctrl.Rect.Center().X, ctrl.Rect.Center().Y, knobAngle(w.timebaseIdx))
+			w.drawText(dst, "TIME/DIV", ctrl.Rect.Center().X-24, ctrl.Rect.Max.Y-2, fontTiny, color.RGBA{R: 180, G: 192, B: 206, A: 255})
+		case ControlHold:
+			w.drawPillButton(dst, ctrl.Rect, "TRIG: "+w.HoldLabel(), w.holdFrozen, color.RGBA{R: 245, G: 95, B: 95, A: 255})
+		case ControlIllum:
+			w.drawPillButton(dst, ctrl.Rect, "ILLUM: "+w.IllumLabel(), w.illumIdx == 2, color.RGBA{R: 120, G: 235, B: 185, A: 255})
+		case ControlPersist:
+			drawRotaryKnob(dst, ctrl.Rect.Center().X, ctrl.Rect.Center().Y, knobRadiusSmall, knobAngle(w.persistIdx))
+			w.drawText(dst, "PERS: "+w.PersistLabel(), ctrl.Rect.Center().X-26, ctrl.Rect.Center().Y+knobRadiusSmall+3, fontTiny, color.RGBA{R: 180, G: 192, B: 206, A: 255})
+		case ControlNone, ControlChannel, ControlCoupling, ControlGain:
+			// Handled on left panel.
+		}
+	}
+}
+
+func (w *Widget) drawChannelButton(dst *ebiten.Image, ctrl BezelControl, summary diagnostics.TelemetrySummary) {
+	cfg := w.channels[ctrl.Hit.Channel]
+	fill := color.RGBA{R: 22, G: 26, B: 32, A: 255}
+	border := color.RGBA{R: 62, G: 70, B: 82, A: 255}
+	ledCol := color.RGBA{R: 48, G: 54, B: 60, A: 255}
+
+	if cfg.Enabled {
+		fill = color.RGBA{R: 26, G: 36, B: 42, A: 255}
+		border = cfg.Color
+		ledCol = cfg.Color
+	}
+
+	r := ctrl.Rect
+	vector.FillRect(dst, float32(r.Min.X), float32(r.Min.Y), float32(r.Width()), float32(r.Height()), fill, false)
+	vector.StrokeRect(dst, float32(r.Min.X), float32(r.Min.Y), float32(r.Width()), float32(r.Height()), 1.0, border, false)
+	vector.FillCircle(dst, float32(r.Min.X+9), float32(r.Center().Y), 3.5, ledCol, true)
+
+	val := channelLastValue(summary, ctrl.Hit.Channel)
+	label := fmt.Sprintf("%s %s", cfg.Label, formatMetric(val, cfg.Unit))
+	w.drawText(dst, label, r.Min.X+18, r.Min.Y+6, fontSmall, color.RGBA{R: 228, G: 236, B: 244, A: 255})
+}
+
+func (w *Widget) drawPillButton(dst *ebiten.Image, r spatial.Rect, label string, active bool, accent color.RGBA) {
+	fill := color.RGBA{R: 24, G: 28, B: 36, A: 255}
+	border := color.RGBA{R: 72, G: 82, B: 96, A: 255}
+
+	if active {
+		fill = color.RGBA{R: 32, G: 44, B: 52, A: 255}
+		border = accent
+	}
+
+	vector.FillRect(dst, float32(r.Min.X), float32(r.Min.Y), float32(r.Width()), float32(r.Height()), fill, false)
+	vector.StrokeRect(dst, float32(r.Min.X), float32(r.Min.Y), float32(r.Width()), float32(r.Height()), 1.2, border, false)
+	w.drawText(dst, label, r.Min.X+8, r.Min.Y+(r.Height()-fontSmall)/2-1, fontSmall, color.RGBA{R: 225, G: 235, B: 244, A: 255})
+}
+
+func (w *Widget) drawBNCJack(dst *ebiten.Image, cx, cy float64) {
+	vector.FillCircle(dst, float32(cx), float32(cy), 5.0, color.RGBA{R: 135, G: 145, B: 158, A: 255}, true)
+	vector.FillCircle(dst, float32(cx), float32(cy), 2.5, color.RGBA{R: 22, G: 26, B: 30, A: 255}, true)
+}
+
+func (w *Widget) ensureCRTResources(cw, ch int) {
+	if w.shader == nil {
+		sh, err := ebiten.NewShader(crtShaderSrc)
+		if err == nil {
+			w.shader = sh
+		}
+	}
+
+	if w.crtBuf == nil || w.crtW != cw || w.crtH != ch {
+		w.crtBuf = ebiten.NewImage(cw, ch)
+		w.crtBuf.Fill(color.RGBA{R: 5, G: 22, B: 19, A: 255})
+		w.crtW = cw
+		w.crtH = ch
+	}
+}
+
+func (w *Widget) drawGraticule(dst *ebiten.Image, b spatial.Rect) {
+	alphaScale := [optionCount3]uint8{95, 175, 245}
+	a := alphaScale[w.illumIdx]
+	major := color.RGBA{R: 24, G: 76, B: 62, A: a}
+	axis := color.RGBA{R: 42, G: 118, B: 94, A: min(255, a+20)}
+
+	for r := 1; r < gridRows; r++ {
+		y := float32(b.Min.Y + (float64(r)/float64(gridRows))*b.Height())
+
+		col := major
+		if r == gridRows/2 {
+			col = axis
+		}
+
+		vector.StrokeLine(dst, float32(b.Min.X), y, float32(b.Max.X), y, 1.0, col, false)
+	}
+
+	for c := 1; c < gridCols; c++ {
+		x := float32(b.Min.X + (float64(c)/float64(gridCols))*b.Width())
+
+		col := major
+		if c == gridCols/2 {
+			col = axis
+		}
+
+		vector.StrokeLine(dst, x, float32(b.Min.Y), x, float32(b.Max.Y), 1.0, col, false)
+	}
+
+	midY := float32(b.Center().Y)
+	totalSubX := gridCols * subTickCount
+
+	for i := 1; i < totalSubX; i++ {
+		x := float32(b.Min.X + (float64(i)/float64(totalSubX))*b.Width())
+		vector.StrokeLine(dst, x, midY-subTickLen, x, midY+subTickLen, 1.0, axis, false)
+	}
+}
+
+func (w *Widget) drawText(dst *ebiten.Image, s string, x, y, size float64, col color.RGBA) {
+	if w.faceSrc == nil {
+		return
+	}
+
+	op := &text.DrawOptions{}
+	op.GeoM.Translate(x, y)
+	op.ColorScale.ScaleWithColor(col)
+
+	text.Draw(dst, s, &text.GoTextFace{Source: w.faceSrc, Size: size}, op)
+}
+
+func (w *Widget) timebaseSampleLimit() int {
+	limits := [optionCount3]int{32, 64, 128}
+
+	return limits[w.timebaseIdx]
+}
+
+func (w *Widget) persistFadeAlpha() uint8 {
+	alphas := [optionCount3]uint8{96, 42, 16}
+
+	return alphas[w.persistIdx]
+}
+
+func (w *Widget) gainMultiplier() float64 {
+	gains := [optionCount3]float64{1.0, 1.0, 2.0}
+
+	return gains[w.gainIdx]
+}
+
+func drawCRTHood(dst *ebiten.Image, r spatial.Rect) {
+	// Chunky anodized bezel frame + 4 slotted corner screws like a real bench scope.
+	hoodOuter := color.RGBA{R: 112, G: 120, B: 130, A: 255}
+	hoodInner := color.RGBA{R: 16, G: 20, B: 24, A: 255}
+
+	vector.StrokeRect(dst, float32(r.Min.X-3), float32(r.Min.Y-3), float32(r.Width()+6), float32(r.Height()+6), 3.0, hoodOuter, false)
+	vector.StrokeRect(dst, float32(r.Min.X), float32(r.Min.Y), float32(r.Width()), float32(r.Height()), 2.0, hoodInner, false)
+
+	corners := [4]spatial.Vec2{
+		{X: r.Min.X - 2, Y: r.Min.Y - 2},
+		{X: r.Max.X + 2, Y: r.Min.Y - 2},
+		{X: r.Min.X - 2, Y: r.Max.Y + 2},
+		{X: r.Max.X + 2, Y: r.Max.Y + 2},
+	}
+
+	for _, c := range corners {
+		vector.FillCircle(dst, float32(c.X), float32(c.Y), 3.5, color.RGBA{R: 155, G: 164, B: 174, A: 255}, true)
+		vector.StrokeLine(dst, float32(c.X-2), float32(c.Y-1), float32(c.X+2), float32(c.Y+1), 1.0, color.RGBA{R: 35, G: 40, B: 46, A: 255}, true)
+	}
+}
+
+func drawLargeDualDial(dst *ebiten.Image, cx, cy, angle float64) {
+	drawRotaryKnob(dst, cx, cy, knobRadiusLarge, angle)
+	// Iconic red inner calibration cap.
+	vector.FillCircle(dst, float32(cx), float32(cy), 7.0, color.RGBA{R: 175, G: 36, B: 46, A: 255}, true)
+	vector.StrokeCircle(dst, float32(cx), float32(cy), 7.0, 1.0, color.RGBA{R: 230, G: 110, B: 115, A: 255}, true)
+}
+
+func drawRotaryKnob(dst *ebiten.Image, cx, cy, radius, angle float64) {
+	vector.FillCircle(dst, float32(cx), float32(cy), float32(radius), color.RGBA{R: 20, G: 23, B: 28, A: 255}, true)
+	vector.StrokeCircle(dst, float32(cx), float32(cy), float32(radius), 1.8, color.RGBA{R: 145, G: 158, B: 172, A: 255}, true)
+
+	sin, cos := math.Sincos(angle)
+	px := cx + cos*(radius-3)
+	py := cy + sin*(radius-3)
+
+	vector.StrokeLine(dst, float32(cx), float32(cy), float32(px), float32(py), 2.2, color.RGBA{R: 240, G: 245, B: 250, A: 255}, true)
+}
+
+func drawDashedCursor(dst *ebiten.Image, b spatial.Rect, y float64, col color.RGBA) {
+	if y <= b.Min.Y || y >= b.Max.Y {
+		return
+	}
+
+	yf := float32(y)
+
+	for x := b.Min.X; x < b.Max.X; x += dashSegmentPx + dashGapPx {
+		x2 := min(x+dashSegmentPx, b.Max.X)
+		vector.StrokeLine(dst, float32(x), yf, float32(x2), yf, 1.0, col, false)
+	}
+}
+
+func knobAngle(idx int) float64 {
+	angles := [optionCount3]float64{-2.25, -1.57, -0.85}
+
+	return angles[idx%optionCount3]
+}
+
+func channelLastValue(sum diagnostics.TelemetrySummary, ch Channel) float64 {
+	switch ch {
+	case ChPower:
+		return sum.Power.Last
+	case ChThermal:
+		return sum.Thermal.Last
+	case ChSNR:
+		return sum.SNR.Last
+	case ChThroughput:
+		return sum.Throughput.Last
+	default:
+		return 0
+	}
+}
+
+func formatMetric(v float64, unitSym string) string {
+	if v >= 1_000_000 {
+		return fmt.Sprintf("%.1fM%s", v/1_000_000, unitSym)
+	}
+
+	if v >= 1_000 {
+		return fmt.Sprintf("%.1fk%s", v/1_000, unitSym)
+	}
+
+	return fmt.Sprintf("%.1f%s", v, unitSym)
+}
+
+func windowForChannel(bench *diagnostics.Bench, ch Channel) *ring.Window {
+	switch ch {
+	case ChPower:
+		return bench.PowerWindow()
+	case ChThermal:
+		return bench.ThermalWindow()
+	case ChSNR:
+		return bench.SNRWindow()
+	case ChThroughput:
+		return bench.ThroughputWindow()
+	default:
+		return nil
+	}
+}
+
+func clampF32(v, lo, hi float32) float32 {
+	return max(lo, min(v, hi))
+}

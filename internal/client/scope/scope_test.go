@@ -13,39 +13,39 @@ import (
 	"github.com/weszeloos/sprocketry/pkg/spatial"
 )
 
-func TestScopeControlsKnobsAndUpdate(t *testing.T) {
+func TestScopeCenterCRTControlsAndState(t *testing.T) {
 	t.Parallel()
 
 	w := scope.NewWidget()
-	assert.True(t, w.ChannelEnabled(scope.ChPower))
-	assert.False(t, w.ChannelEnabled(scope.ChThroughput))
+	assert.Equal(t, "DC", w.CouplingLabel())
+	assert.Equal(t, "RUN", w.HoldLabel())
+	assert.Equal(t, "AUTO", w.GainLabel())
 	assert.Equal(t, "100ms/DIV", w.TimebaseLabel())
 	assert.Equal(t, "P31", w.PersistLabel())
+	assert.Equal(t, "MED", w.IllumLabel())
 
-	bounds := spatial.NewRect(10, 500, 860, 186)
+	bounds := spatial.NewRect(10, 480, 860, 224)
 	ctrls := w.Controls(bounds)
-	require.Len(t, ctrls, 6) // 4 channels + TIME/DIV + PERSIST knobs
+	// Left panel: 4 channels + AC/DC + GAIN = 6; Right panel: TIME/DIV + HOLD + ILLUM + PERS = 4.
+	require.Len(t, ctrls, 10)
 
-	// Hit-test CH4 toggle.
-	hit := w.HitTest(ctrls[3].Rect.Center(), bounds)
-	assert.Equal(t, scope.ControlChannel, hit.Kind)
-	assert.True(t, w.ApplyControl(hit))
-	assert.True(t, w.ChannelEnabled(scope.ChThroughput))
+	for _, c := range ctrls {
+		hit := w.HitTest(c.Rect.Center(), bounds)
+		assert.Equal(t, c.Hit, hit)
+		assert.True(t, w.ApplyControl(hit))
+	}
 
-	// Hit-test TIME/DIV knob.
-	hit = w.HitTest(ctrls[4].Rect.Center(), bounds)
-	assert.Equal(t, scope.ControlTimebase, hit.Kind)
-	assert.True(t, w.ApplyControl(hit))
+	assert.Equal(t, "AC", w.CouplingLabel())
+	assert.Equal(t, "HOLD", w.HoldLabel())
+	assert.Equal(t, "1x", w.GainLabel())
 	assert.Equal(t, "200ms/DIV", w.TimebaseLabel())
-
-	// Hit-test PERSIST knob.
-	hit = w.HitTest(ctrls[5].Rect.Center(), bounds)
-	assert.Equal(t, scope.ControlPersist, hit.Kind)
-	assert.True(t, w.ApplyControl(hit))
 	assert.Equal(t, "LONG", w.PersistLabel())
-
+	assert.Equal(t, "HI", w.IllumLabel())
+	assert.True(t, w.ChannelEnabled(scope.ChThroughput))
 	assert.False(t, w.ApplyControl(scope.ControlHit{Kind: scope.ControlNone}))
 
+	// Unfreeze and update.
+	w.ToggleHold()
 	eq := physics.Solve(catalog.Bit0Breadboard, physics.StarterSpec())
 	w.Update(0.016, eq)
 

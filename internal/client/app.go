@@ -4,6 +4,7 @@ package client
 
 import (
 	"fmt"
+	"image/color"
 	"path/filepath"
 	"time"
 
@@ -188,6 +189,8 @@ func (a *App) Draw(screen *ebiten.Image) {
 	if screen == nil {
 		return
 	}
+
+	screen.Fill(color.RGBA{R: 10, G: 12, B: 17, A: 255})
 
 	lay := ui.ComputeLayout(float64(a.width), float64(a.height))
 	a.vp.Draw(screen, a.sess, lay.ArenaRect)
