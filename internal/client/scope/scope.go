@@ -153,7 +153,7 @@ func NewWidget() *Widget {
 		faceSrc:     faceSrc,
 		timebaseIdx: 1, // 100ms/DIV
 		persistIdx:  1, // P31
-		gainIdx:     0, // AUTO
+		gainIdx:     1, // 1x calibrated vertical scale
 		illumIdx:    1, // MED
 		noiseLevel:  0.15,
 		clockFactor: 1.0,
@@ -162,9 +162,11 @@ func NewWidget() *Widget {
 				Channel:   ChPower,
 				Label:     "CH1",
 				Unit:      "W",
-				Color:     color.RGBA{R: 65, G: 255, B: 135, A: 255},
+				Color:     color.RGBA{R: 55, G: 255, B: 175, A: 255},
 				Enabled:   true,
-				AutoScale: true,
+				AutoScale: false,
+				MinY:      0.0,
+				MaxY:      1.0,
 			},
 			{
 				Channel:   ChThermal,

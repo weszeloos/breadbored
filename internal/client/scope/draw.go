@@ -78,13 +78,14 @@ func (w *Widget) drawCRT(dst *ebiten.Image, bench *diagnostics.Bench, crtRect sp
 func (w *Widget) updateCRTBuffer(bench *diagnostics.Bench, cw, ch int) {
 	fadeAlpha := w.persistFadeAlpha()
 
+	// High-contrast deep blue-teal CRT contrast filter glass (inspired by p1090070).
 	vector.FillRect(
 		w.crtBuf,
 		0,
 		0,
 		float32(cw),
 		float32(ch),
-		color.RGBA{R: 5, G: 22, B: 19, A: fadeAlpha},
+		color.RGBA{R: 12, G: 66, B: 78, A: fadeAlpha},
 		false,
 	)
 
@@ -131,13 +132,22 @@ func (w *Widget) drawChannelTrace(dst *ebiten.Image, bench *diagnostics.Bench, c
 
 	var prevX, prevY float32
 
+	// Dual-pass incandescent trace: colored phosphor outer glow + blazing near-white filament core.
+	outerGlow := color.RGBA{R: cfg.Color.R, G: cfg.Color.G, B: cfg.Color.B, A: 195}
+	hotCore := color.RGBA{
+		R: cfg.Color.R/3 + 170,
+		G: cfg.Color.G/3 + 170,
+		B: cfg.Color.B/3 + 170,
+		A: 255,
+	}
+
 	for i := range n {
 		tx := float64(i) / float64(n-1)
 		x := float32(bounds.Min.X + tx*bounds.Width())
 
 		baseY := pts[i].Y
 		if w.acCoupled {
-			baseY = midY + float32(int(cfg.Channel)-1)*14.0
+			baseY = midY + float32(int(cfg.Channel)-1)*18.0
 		} else if w.gainIdx == 2 {
 			baseY = midY + (baseY-midY)*float32(gainMul)
 		}
@@ -146,15 +156,16 @@ func (w *Widget) drawChannelTrace(dst *ebiten.Image, bench *diagnostics.Bench, c
 		y := clampF32(baseY+ripple, float32(bounds.Min.Y+4), float32(bounds.Max.Y-4))
 
 		if i > 0 {
-			vector.StrokeLine(dst, prevX, prevY, x, y, traceStrokeWidth, cfg.Color, true)
+			vector.StrokeLine(dst, prevX, prevY, x, y, traceStrokeWidth*2.0, outerGlow, true)
+			vector.StrokeLine(dst, prevX, prevY, x, y, traceStrokeWidth*0.75, hotCore, true)
 		}
 
 		prevX = x
 		prevY = y
 	}
 
-	halo := color.RGBA{R: cfg.Color.R, G: cfg.Color.G, B: cfg.Color.B, A: 110}
-	core := color.RGBA{R: 235, G: 255, B: 245, A: 255}
+	halo := color.RGBA{R: cfg.Color.R, G: cfg.Color.G, B: cfg.Color.B, A: 150}
+	core := color.RGBA{R: 245, G: 255, B: 252, A: 255}
 
 	vector.FillCircle(dst, prevX, prevY, beamHaloRadius, halo, true)
 	vector.FillCircle(dst, prevX, prevY, beamHeadRadius, core, true)
@@ -177,7 +188,7 @@ func (w *Widget) drawThermalCursors(dst *ebiten.Image, b spatial.Rect) {
 }
 
 func (w *Widget) drawCRTOSD(dst *ebiten.Image, b spatial.Rect) {
-	osdCol := color.RGBA{R: 110, G: 245, B: 175, A: 195}
+	osdCol := color.RGBA{R: 205, G: 255, B: 242, A: 220}
 	topLeft := fmt.Sprintf("%s %s %s", w.TimebaseLabel(), w.CouplingLabel(), w.GainLabel())
 	topRight := fmt.Sprintf("%s %s", w.HoldLabel(), w.PersistLabel())
 
@@ -314,17 +325,18 @@ func (w *Widget) ensureCRTResources(cw, ch int) {
 
 	if w.crtBuf == nil || w.crtW != cw || w.crtH != ch {
 		w.crtBuf = ebiten.NewImage(cw, ch)
-		w.crtBuf.Fill(color.RGBA{R: 5, G: 22, B: 19, A: 255})
+		w.crtBuf.Fill(color.RGBA{R: 12, G: 66, B: 78, A: 255})
 		w.crtW = cw
 		w.crtH = ch
 	}
 }
 
 func (w *Widget) drawGraticule(dst *ebiten.Image, b spatial.Rect) {
-	alphaScale := [optionCount3]uint8{95, 175, 245}
+	// Dark etched graticule lines over the deep blue-teal CRT screen (like p1090070).
+	alphaScale := [optionCount3]uint8{90, 155, 225}
 	a := alphaScale[w.illumIdx]
-	major := color.RGBA{R: 24, G: 76, B: 62, A: a}
-	axis := color.RGBA{R: 42, G: 118, B: 94, A: min(255, a+20)}
+	major := color.RGBA{R: 5, G: 26, B: 32, A: a}
+	axis := color.RGBA{R: 3, G: 18, B: 22, A: min(255, a+25)}
 
 	for r := 1; r < gridRows; r++ {
 		y := float32(b.Min.Y + (float64(r)/float64(gridRows))*b.Height())
@@ -349,11 +361,18 @@ func (w *Widget) drawGraticule(dst *ebiten.Image, b spatial.Rect) {
 	}
 
 	midY := float32(b.Center().Y)
+	midX := float32(b.Center().X)
 	totalSubX := gridCols * subTickCount
+	totalSubY := gridRows * subTickCount
 
 	for i := 1; i < totalSubX; i++ {
 		x := float32(b.Min.X + (float64(i)/float64(totalSubX))*b.Width())
 		vector.StrokeLine(dst, x, midY-subTickLen, x, midY+subTickLen, 1.0, axis, false)
+	}
+
+	for i := 1; i < totalSubY; i++ {
+		y := float32(b.Min.Y + (float64(i)/float64(totalSubY))*b.Height())
+		vector.StrokeLine(dst, midX-subTickLen, y, midX+subTickLen, y, 1.0, axis, false)
 	}
 }
 
@@ -388,23 +407,23 @@ func (w *Widget) gainMultiplier() float64 {
 }
 
 func drawCRTHood(dst *ebiten.Image, r spatial.Rect) {
-	// Chunky anodized bezel frame + 4 slotted corner screws like a real bench scope.
-	hoodOuter := color.RGBA{R: 112, G: 120, B: 130, A: 255}
-	hoodInner := color.RGBA{R: 16, G: 20, B: 24, A: 255}
+	// Warm-grey molded CRT bezel hood + deep black inner shadow lip + 4 slotted corner screws.
+	hoodOuter := color.RGBA{R: 158, G: 162, B: 156, A: 255}
+	hoodInner := color.RGBA{R: 8, G: 12, B: 14, A: 255}
 
-	vector.StrokeRect(dst, float32(r.Min.X-3), float32(r.Min.Y-3), float32(r.Width()+6), float32(r.Height()+6), 3.0, hoodOuter, false)
-	vector.StrokeRect(dst, float32(r.Min.X), float32(r.Min.Y), float32(r.Width()), float32(r.Height()), 2.0, hoodInner, false)
+	vector.StrokeRect(dst, float32(r.Min.X-4), float32(r.Min.Y-4), float32(r.Width()+8), float32(r.Height()+8), 4.0, hoodOuter, false)
+	vector.StrokeRect(dst, float32(r.Min.X), float32(r.Min.Y), float32(r.Width()), float32(r.Height()), 2.5, hoodInner, false)
 
 	corners := [4]spatial.Vec2{
-		{X: r.Min.X - 2, Y: r.Min.Y - 2},
-		{X: r.Max.X + 2, Y: r.Min.Y - 2},
-		{X: r.Min.X - 2, Y: r.Max.Y + 2},
-		{X: r.Max.X + 2, Y: r.Max.Y + 2},
+		{X: r.Min.X - 3, Y: r.Min.Y - 3},
+		{X: r.Max.X + 3, Y: r.Min.Y - 3},
+		{X: r.Min.X - 3, Y: r.Max.Y + 3},
+		{X: r.Max.X + 3, Y: r.Max.Y + 3},
 	}
 
 	for _, c := range corners {
-		vector.FillCircle(dst, float32(c.X), float32(c.Y), 3.5, color.RGBA{R: 155, G: 164, B: 174, A: 255}, true)
-		vector.StrokeLine(dst, float32(c.X-2), float32(c.Y-1), float32(c.X+2), float32(c.Y+1), 1.0, color.RGBA{R: 35, G: 40, B: 46, A: 255}, true)
+		vector.FillCircle(dst, float32(c.X), float32(c.Y), 3.5, color.RGBA{R: 185, G: 188, B: 182, A: 255}, true)
+		vector.StrokeLine(dst, float32(c.X-2), float32(c.Y-1), float32(c.X+2), float32(c.Y+1), 1.2, color.RGBA{R: 35, G: 40, B: 44, A: 255}, true)
 	}
 }
 

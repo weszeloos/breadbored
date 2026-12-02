@@ -19,7 +19,7 @@ func TestScopeCenterCRTControlsAndState(t *testing.T) {
 	w := scope.NewWidget()
 	assert.Equal(t, "DC", w.CouplingLabel())
 	assert.Equal(t, "RUN", w.HoldLabel())
-	assert.Equal(t, "AUTO", w.GainLabel())
+	assert.Equal(t, "1x", w.GainLabel())
 	assert.Equal(t, "100ms/DIV", w.TimebaseLabel())
 	assert.Equal(t, "P31", w.PersistLabel())
 	assert.Equal(t, "MED", w.IllumLabel())
@@ -37,7 +37,7 @@ func TestScopeCenterCRTControlsAndState(t *testing.T) {
 
 	assert.Equal(t, "AC", w.CouplingLabel())
 	assert.Equal(t, "HOLD", w.HoldLabel())
-	assert.Equal(t, "1x", w.GainLabel())
+	assert.Equal(t, "2x", w.GainLabel())
 	assert.Equal(t, "200ms/DIV", w.TimebaseLabel())
 	assert.Equal(t, "LONG", w.PersistLabel())
 	assert.Equal(t, "HI", w.IllumLabel())
