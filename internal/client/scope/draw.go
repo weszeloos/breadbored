@@ -70,13 +70,13 @@ func (w *Widget) faceplatePalette() faceplatePalette {
 		}
 	}
 
-	// Crisp vintage laboratory off-white enamel with dark charcoal silkscreen lettering.
+	// Balanced cool brushed-silver laboratory enamel (cleaner than beige, softer than pure white).
 	return faceplatePalette{
-		fill:         color.RGBA{R: 234, G: 232, B: 226, A: 255},
+		fill:         color.RGBA{R: 214, G: 216, B: 214, A: 255},
 		border:       color.RGBA{R: 62, G: 66, B: 72, A: 255},
-		rule:         color.RGBA{R: 168, G: 166, B: 158, A: 255},
-		labelPrimary: color.RGBA{R: 22, G: 26, B: 32, A: 255},
-		labelMuted:   color.RGBA{R: 76, G: 80, B: 86, A: 255},
+		rule:         color.RGBA{R: 150, G: 154, B: 152, A: 255},
+		labelPrimary: color.RGBA{R: 24, G: 28, B: 34, A: 255},
+		labelMuted:   color.RGBA{R: 74, G: 78, B: 84, A: 255},
 		hoodOuter:    color.RGBA{R: 40, G: 44, B: 50, A: 255},
 	}
 }
