@@ -13,12 +13,12 @@ The workbench `Service.Step` MUST compute power draw, temperature, signal integr
 #### Scenario: Balanced nominal tick advances telemetry and funding
 - **GIVEN** a `Bit 0` workbench within power and thermal limits clocked by `FakeClock`
 - **WHEN** `Step(ctx, id, time.Second)` executes
-- **THEN** status remains `FaultNone`, `Ops` and `ValidatedFrames` increase, `Credits` accrue in `money.ZAR()`/`CRD`, and telemetry windows record samples.
+- **THEN** operating state remains `StateNominal`, `Ops` and `ValidatedFrames` increase, `Credits` accrue, and telemetry windows record samples.
 
 #### Scenario: Unprotected Bit 0 overload triggers Magic Smoke vs Bit 1 Polyfuse clamp
 - **GIVEN** clock and voltage pushed beyond supply/thermal ratings on `Bit 0` (unprotected) versus `Bit 1` (polyfuse installed)
 - **WHEN** `Step(ctx, id, time.Second)` executes
-- **THEN** `Bit 0` enters `FaultMagicSmoke` halting active yield with an R&D failure insight, whereas `Bit 1` enters `FaultPolyfuseTripped` throttling safely without part loss.
+- **THEN** `Bit 0` enters `StateMagicSmoke` halting active yield with an R&D insight, whereas `Bit 1` enters `StatePolyfuseClamped` safely without part loss.
 
 ### Requirement: Deterministic Jump-Hour Offline Catch-Up
 `Service.JumpHours` MUST simulate elapsed offline durations in bounded deterministic chunks and return an immutable catch-up summary.

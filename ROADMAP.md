@@ -5,8 +5,11 @@
 
 ## Boundary Guardrails (What This Repo Is NOT)
 * **No Foundational Leaf Duplication**: Must consume `spork/pkg/errors`, `spork/pkg/chrono`, `spork/pkg/ring`, `spork/pkg/money`, and `spork/pkg/unit` rather than re-implementing foundational primitives.
+* **No Generic Game-Engine Boilerplate**: Genre-agnostic simulation loops, geometric `BuyMax` curves, stat modifier pipelines, serializable PRNG/loot tables, prerequisite `dag` graphs, versioned save signing, and reusable Ebitengine widgets belong in the **shared game-foundation sibling repository** (see [`../notes/architecture/game_simulation_architecture.md`](../notes/architecture/game_simulation_architecture.md)).
 * **No Storefront or Statutory Ledger Logic**: Commercial catalogue management (`purrvey`), binary asset storage (`blobbermouth`), and double-entry accounting (`dracoinian`) remain strictly outside this repository.
 * **Strict Layer Separation**: Domain simulation models (`internal/<module>/model`) remain pure Go with zero Ebitengine/OpenGL or transport dependencies so headless CLI runners, tests, and servers share identical physics.
+
+> **Architecture & Handoff Blueprint**: Before refactoring `internal/workbench`, review the proposed **12-module 4-layer decomposition** (`currency`, `catalog` → `inventory`, `automation`, `physics`, `pipeline`, `diagnostics`, `epoch`, `arena` → `session`, `save` → `client/{render,scope,ui,audio}`) and multi-conversation execution plan in [`../notes/architecture/game_simulation_architecture.md`](../notes/architecture/game_simulation_architecture.md).
 
 ---
 
@@ -14,7 +17,7 @@
 
 ### Horizon 1: Headless Clean Core & `Bit 0`–`Bit 1` Physics (In-Flight)
 * **Workbench Equilibrium Engine (`internal/workbench`)**:
-  * Domain models (`model`) for 8-Bit Status Register (`Bit 0`..`Bit 7` / `Rev 7a`), Power/Thermal/SNR/Bandwidth equilibrium flows, hybrid fault states (`Nominal`, `MagicSmoke`, `TrippedPolyfuse`, `ThermalThrottle`), and stockpiled resources (`Samples`, `Ops`, `Frames`, `Credits`, `RnD`).
+  * Domain models (`model`) for 8-Bit Status Register (`Bit 0`..`Bit 7` / `Rev 7a`), Power/Thermal/SNR/Bandwidth equilibrium flows, `OperatingState` (`StateNominal`, `StateMagicSmoke`, `StatePolyfuseClamped`, `StateThermalThrottle`, `StateBrownout`), and stockpiled resources (`Samples`, `Ops`, `Frames`, `Credits`, `RnD`).
   * Deterministic tick & Jump-Hour offline catch-up service (`service`) powered by `spork/pkg/chrono.Clock`, `spork/pkg/ring.Window`, `spork/pkg/unit.Quantity`, and `spork/pkg/money.Amount`.
   * In-memory state repository (`repository/memory`) and CLI simulation runner (`cmd/breadbored`).
 * **Catalog & Bench Gear Foundation**:

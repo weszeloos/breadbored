@@ -12,8 +12,8 @@ import (
 // EpochBit identifies one of the 8 engineering epochs in the Master Status Byte (0x00..0xFF).
 type EpochBit uint8
 
-// FaultState represents the active electrical or thermal fault condition on a workbench.
-type FaultState uint8
+// OperatingState represents the active electrical or thermal operating condition of a workbench.
+type OperatingState uint8
 
 // BenchTool identifies diagnostic lab instruments unlocked on the workbench.
 type BenchTool uint8
@@ -40,7 +40,7 @@ type Equilibrium struct {
 	SignalSNRDecibels   float64
 	SignalIntegrity     float64
 	EffectiveThroughput float64
-	Fault               FaultState
+	OperatingState      OperatingState
 }
 
 // Ledger holds the accumulated idle stockpiles and uptime streaks for a workbench.
@@ -87,16 +87,16 @@ const (
 )
 
 const (
-	// FaultNone indicates stable nominal operation within electrical and thermal ratings.
-	FaultNone FaultState = iota
-	// FaultMagicSmoke indicates destructive overload on an unprotected Bit 0 discrete circuit.
-	FaultMagicSmoke
-	// FaultPolyfuseTripped indicates non-destructive current clamping via PTC polyfuse protection.
-	FaultPolyfuseTripped
-	// FaultThermalThrottle indicates automatic clock downscaling above thermal threshold.
-	FaultThermalThrottle
-	// FaultBrownout indicates supply voltage sag stalling execution.
-	FaultBrownout
+	// StateNominal indicates stable nominal operation within electrical and thermal ratings.
+	StateNominal OperatingState = iota
+	// StateMagicSmoke indicates destructive overload on an unprotected Bit 0 discrete circuit.
+	StateMagicSmoke
+	// StatePolyfuseClamped indicates non-destructive current clamping via PTC polyfuse protection.
+	StatePolyfuseClamped
+	// StateThermalThrottle indicates automatic clock downscaling above thermal threshold.
+	StateThermalThrottle
+	// StateBrownout indicates supply voltage sag stalling execution.
+	StateBrownout
 )
 
 const (

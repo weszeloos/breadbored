@@ -11,7 +11,7 @@ Accepted
 ## Decisions
 - **Boundary**: Domain logic resides in `internal/workbench/{model,repository,service}` with zero graphics imports; `cmd/breadbored` wires the runtime entrypoint.
 - **Physics Equilibrium**: Each simulation step evaluates supply power (`W`), CMOS dynamic load ($P \propto C \cdot V^2 \cdot f$), thermal dissipation (`°C`), SNR (`dB`), and bus throughput bottlenecks.
-- **Hybrid Fault State Machine**: `Bit 0` overloads trigger discrete `FaultMagicSmoke` pops; `Bit 1+` protection circuits convert overloads into non-destructive `FaultPolyfuseTripped` or `FaultThermalThrottle`.
+- **Operating State Machine**: `Bit 0` overloads enter `StateMagicSmoke`; `Bit 1+` protection circuits convert overloads into non-destructive `StatePolyfuseClamped` or `StateThermalThrottle` alongside `StateNominal`.
 - **Telemetry & Money**: Rolling voltage/thermal traces push into `spork/pkg/ring.Window`, quantities use `spork/pkg/unit.Quantity`, and credits use `spork/pkg/money.Amount`.
 - **Error Strategy**: Invalid commands, missing rigs, and insufficient funds return typed errors from `spork/pkg/errors`.
 

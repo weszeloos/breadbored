@@ -14,7 +14,7 @@ import (
 	"github.com/weszeloos/spork/pkg/errors"
 )
 
-func TestService_StepAndHybridFaults(t *testing.T) {
+func TestService_StepAndOperatingStates(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -23,7 +23,7 @@ func TestService_StepAndHybridFaults(t *testing.T) {
 		clockHz    float64
 		supplyW    float64
 		polyfuse   bool
-		wantFault  model.FaultState
+		wantState  model.OperatingState
 		wantSmoke  uint64
 		wantLabel  string
 		skip       bool
@@ -33,23 +33,23 @@ func TestService_StepAndHybridFaults(t *testing.T) {
 			name:      "nominal bit 0 breadboard accrues ops frames and credits",
 			epoch:     model.Bit0Breadboard,
 			clockHz:   1_000_000,
-			wantFault: model.FaultNone,
+			wantState: model.StateNominal,
 			wantLabel: "Rev 0",
 		},
 		{
 			name:      "unprotected bit 0 overload pops magic smoke and grants rnd insight",
 			epoch:     model.Bit0Breadboard,
 			clockHz:   50_000_000,
-			wantFault: model.FaultMagicSmoke,
+			wantState: model.StateMagicSmoke,
 			wantSmoke: 1,
 			wantLabel: "Rev 0",
 		},
 		{
-			name:      "protected bit 1 pcb trips polyfuse safely without magic smoke",
+			name:      "protected bit 1 pcb clamps polyfuse safely without magic smoke",
 			epoch:     model.Bit1MultiLayerPCB,
 			clockHz:   50_000_000,
 			polyfuse:  true,
-			wantFault: model.FaultPolyfuseTripped,
+			wantState: model.StatePolyfuseClamped,
 			wantLabel: "Rev 1",
 		},
 		{
@@ -57,7 +57,7 @@ func TestService_StepAndHybridFaults(t *testing.T) {
 			epoch:     model.Bit7CustomASIC,
 			clockHz:   2_000_000,
 			polyfuse:  true,
-			wantFault: model.FaultNone,
+			wantState: model.StateNominal,
 			wantLabel: "Rev 7a",
 		},
 		{
@@ -66,7 +66,7 @@ func TestService_StepAndHybridFaults(t *testing.T) {
 			clockHz:   8_000_000,
 			supplyW:   2.0,
 			polyfuse:  true,
-			wantFault: model.FaultThermalThrottle,
+			wantState: model.StateThermalThrottle,
 			wantLabel: "Rev 1",
 		},
 	}
@@ -101,7 +101,7 @@ func TestService_StepAndHybridFaults(t *testing.T) {
 			updated, err := svc.Step(ctx, "rig-1", time.Second)
 			require.NoError(t, err)
 
-			assert.Equal(t, tt.wantFault, updated.State.Fault)
+			assert.Equal(t, tt.wantState, updated.State.OperatingState)
 			assert.Equal(t, tt.wantSmoke, updated.Ledger.MagicSmokeCount)
 			assert.Equal(t, tt.wantLabel, updated.ActiveEpoch.SilkscreenLabel())
 
@@ -110,7 +110,7 @@ func TestService_StepAndHybridFaults(t *testing.T) {
 			assert.Equal(t, 1, pw.Count)
 			assert.Equal(t, 1, tw.Count)
 
-			if tt.wantFault == model.FaultNone {
+			if tt.wantState == model.StateNominal {
 				assert.True(t, updated.Ledger.Budget.IsPositive())
 				assert.False(t, updated.Ledger.ValidatedFrames.IsZero())
 			}

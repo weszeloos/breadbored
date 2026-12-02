@@ -49,15 +49,15 @@ func evaluateEquilibrium(wb *model.Workbench, dt time.Duration) error {
 	}
 
 	if totalPower > wb.Spec.SupplyWatts || tempC >= thermalCriticalCelsius {
-		return applyOverloadFault(wb)
+		return applyOverloadState(wb)
 	}
 
 	effectiveClock := wb.Spec.ClockHertz
 	if tempC >= thermalThrottleCelsius {
-		wb.State.Fault = model.FaultThermalThrottle
+		wb.State.OperatingState = model.StateThermalThrottle
 		effectiveClock *= throttleClockMultiplier
 	} else {
-		wb.State.Fault = model.FaultNone
+		wb.State.OperatingState = model.StateNominal
 		wb.Ledger.UptimeStreak += dt
 	}
 
@@ -74,17 +74,17 @@ func computeEffectiveSNR(epoch model.EpochBit, baseSNR, clockMHz float64) float6
 	return max(0, baseSNR)
 }
 
-func applyOverloadFault(wb *model.Workbench) error {
+func applyOverloadState(wb *model.Workbench) error {
 	wb.Ledger.UptimeStreak = 0
 	wb.State.EffectiveThroughput = 0
 
 	if wb.Spec.HasPolyfuse || wb.ActiveEpoch > model.Bit0Breadboard {
-		wb.State.Fault = model.FaultPolyfuseTripped
+		wb.State.OperatingState = model.StatePolyfuseClamped
 
 		return nil
 	}
 
-	wb.State.Fault = model.FaultMagicSmoke
+	wb.State.OperatingState = model.StateMagicSmoke
 	wb.Ledger.MagicSmokeCount++
 
 	insightGain, err := wb.Ledger.RnDInsights.Add(unit.FromInt(1))
