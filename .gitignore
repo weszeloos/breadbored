@@ -27,3 +27,6 @@ go.work
 
 # Generated coverage reports
 **/docs/coverage*.html
+
+# Compiled WebAssembly bundle
+web/*.wasm

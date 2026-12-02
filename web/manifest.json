@@ -1,0 +1,15 @@
+{
+  "name": "breadbored — Jump hours, quiet wires.",
+  "short_name": "breadbored",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#0d1016",
+  "theme_color": "#0d1016",
+  "icons": [
+    {
+      "src": "icon.jpg",
+      "sizes": "1024x1024",
+      "type": "image/jpeg"
+    }
+  ]
+}

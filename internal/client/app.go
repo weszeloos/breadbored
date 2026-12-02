@@ -1,4 +1,4 @@
-// Package client wires breadbored's Layer 4 Ebitengine 60 FPS desktop client
+// Package client wires breadbored's Layer 4 Ebitengine 60 FPS desktop & mobile client
 // (render, scope, ui, audio) onto internal/session and sprocketry/pkg/ebitkit.
 package client
 
@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/hajimehoshi/ebiten/v2"
+	"github.com/hajimehoshi/ebiten/v2/inpututil"
+	"github.com/weszeloos/breadbored/internal/catalog"
 	clientaudio "github.com/weszeloos/breadbored/internal/client/audio"
 	"github.com/weszeloos/breadbored/internal/client/render"
 	"github.com/weszeloos/breadbored/internal/client/scope"
@@ -16,19 +18,23 @@ import (
 	"github.com/weszeloos/sprocketry/pkg/ebitkit/input"
 	"github.com/weszeloos/sprocketry/pkg/ebitkit/scene"
 	"github.com/weszeloos/sprocketry/pkg/loop"
+	"github.com/weszeloos/sprocketry/pkg/spatial"
 )
 
 // App implements ebiten.Game for the interactive 60 FPS breadbored workbench.
 type App struct {
-	sess   *session.Session
-	vp     *render.Viewport
-	scope  *scope.Widget
-	hud    *ui.HUD
-	audio  *clientaudio.LabController
-	router *input.Router
-	scenes *scene.Stack
-	width  int
-	height int
+	sess        *session.Session
+	vp          *render.Viewport
+	scope       *scope.Widget
+	hud         *ui.HUD
+	audio       *clientaudio.LabController
+	router      *input.Router
+	scenes      *scene.Stack
+	touchIDs    []ebiten.TouchID
+	onSave      func()
+	autoSaveAcc time.Duration
+	width       int
+	height      int
 }
 
 const (
@@ -37,13 +43,14 @@ const (
 	// DefaultHeight is the initial desktop window height in logical pixels.
 	DefaultHeight = 720
 
-	actNextTab   input.Action = "next_tab"
-	actJumpHour  input.Action = "jump_hour"
-	actOverride  input.Action = "toggle_override"
-	actCertify   input.Action = "certify_epoch"
-	jumpDuration              = 60 * time.Second
-	jumpMaxSteps              = 120
-	hotkeySlots               = 9
+	actNextTab       input.Action = "next_tab"
+	actJumpHour      input.Action = "jump_hour"
+	actOverride      input.Action = "toggle_override"
+	actCertify       input.Action = "certify_epoch"
+	jumpDuration                  = 60 * time.Second
+	jumpMaxSteps                  = 120
+	autoSaveInterval              = 10 * time.Second
+	hotkeySlots                   = 9
 )
 
 // NewApp constructs a playable 60 FPS breadbored client bound to sess.
@@ -61,20 +68,28 @@ func NewApp(sess *session.Session) (*App, error) {
 	router := buildInputRouter()
 
 	return &App{
-		sess:   sess,
-		vp:     vp,
-		scope:  scope.NewWidget(),
-		hud:    ui.NewHUD(),
-		audio:  labAudio,
-		router: router,
-		scenes: scene.New(1.0),
-		width:  DefaultWidth,
-		height: DefaultHeight,
+		sess:     sess,
+		vp:       vp,
+		scope:    scope.NewWidget(),
+		hud:      ui.NewHUD(),
+		audio:    labAudio,
+		router:   router,
+		scenes:   scene.New(1.0),
+		touchIDs: make([]ebiten.TouchID, 0, 4),
+		width:    DefaultWidth,
+		height:   DefaultHeight,
 	}, nil
 }
 
-// Update advances one 60 Hz Ebitengine tick using live keyboard/mouse input.
+// SetOnSave installs an optional callback invoked periodically and after user actions.
+func (a *App) SetOnSave(fn func()) {
+	a.onSave = fn
+}
+
+// Update advances one 60 Hz Ebitengine tick using live keyboard, mouse, and touch input.
 func (a *App) Update() error {
+	a.pollPointerTaps()
+
 	return a.StepFrame(loop.DefaultFixedDT, nil)
 }
 
@@ -95,7 +110,38 @@ func (a *App) StepFrame(dt time.Duration, poll func(input.Binding) bool) error {
 	a.audio.Update(dt)
 	a.vp.Update(dt.Seconds(), a.sess.Equilibrium())
 
+	a.autoSaveAcc += dt
+	if a.autoSaveAcc >= autoSaveInterval {
+		a.autoSaveAcc = 0
+		a.triggerSave()
+	}
+
 	return a.scenes.Update(dt)
+}
+
+// HandleTap dispatches a screen-space finger tap or mouse click against HUD hitboxes.
+func (a *App) HandleTap(pt spatial.Vec2) ui.HitResult {
+	lay := ui.ComputeLayout(float64(a.width), float64(a.height))
+	hit := a.hud.HitTest(pt, a.sess, lay)
+
+	switch hit.Kind {
+	case ui.HitSelectTab:
+		a.hud.SetTab(hit.Tab)
+	case ui.HitBuyPart:
+		a.buyPart(hit.PartID)
+	case ui.HitUnlockTool:
+		a.unlockTool(hit.Tool)
+	case ui.HitJumpHour:
+		a.jumpHour()
+	case ui.HitToggleOverride:
+		a.toggleOverride()
+	case ui.HitCertifyEpoch:
+		a.certifyEpoch()
+	case ui.HitNone:
+		// No interactive target under pointer.
+	}
+
+	return hit
 }
 
 // Draw renders the hardware arena viewport, live oscilloscope HUD, and workshop drawer.
@@ -111,7 +157,7 @@ func (a *App) Draw(screen *ebiten.Image) {
 	a.scenes.Draw(screen)
 }
 
-// Layout adapts logical canvas dimensions to the OS window size.
+// Layout adapts logical canvas dimensions to the OS or mobile browser viewport size.
 func (a *App) Layout(outsideWidth, outsideHeight int) (int, int) {
 	if outsideWidth > 0 && outsideHeight > 0 && (outsideWidth != a.width || outsideHeight != a.height) {
 		a.width = outsideWidth
@@ -122,14 +168,28 @@ func (a *App) Layout(outsideWidth, outsideHeight int) (int, int) {
 	return a.width, a.height
 }
 
-// Close releases event bus subscriptions owned by the client.
+// Close releases event bus subscriptions and flushes a final save if configured.
 func (a *App) Close() {
+	a.triggerSave()
 	a.audio.Close()
 }
 
 // HUD returns the active workbench HUD controller.
 func (a *App) HUD() *ui.HUD {
 	return a.hud
+}
+
+func (a *App) pollPointerTaps() {
+	a.touchIDs = inpututil.AppendJustPressedTouchIDs(a.touchIDs[:0])
+	for _, id := range a.touchIDs {
+		x, y := ebiten.TouchPosition(id)
+		a.HandleTap(spatial.Vec2{X: float64(x), Y: float64(y)})
+	}
+
+	if inpututil.IsMouseButtonJustPressed(ebiten.MouseButtonLeft) {
+		x, y := ebiten.CursorPosition()
+		a.HandleTap(spatial.Vec2{X: float64(x), Y: float64(y)})
+	}
 }
 
 func (a *App) handleActions() {
@@ -140,14 +200,18 @@ func (a *App) handleActions() {
 	if a.router.JustPressed(actJumpHour) {
 		_, _ = a.sess.JumpHours(jumpDuration, jumpMaxSteps)
 		a.vp.SpawnCreditPopup("+60s JUMP")
+		a.triggerSave()
 	}
 
 	if a.router.JustPressed(actOverride) {
 		a.sess.SetOverrideJumper(!a.sess.Arena().OverrideJumper())
+		a.triggerSave()
 	}
 
 	if a.router.JustPressed(actCertify) {
-		_, _ = a.sess.CertifyEpoch()
+		if _, err := a.sess.CertifyEpoch(); err == nil {
+			a.triggerSave()
+		}
 	}
 
 	for i := range hotkeySlots {
@@ -162,14 +226,49 @@ func (a *App) triggerSlot(idx int) {
 	case ui.TabWorkshop:
 		parts := a.sess.Catalog().PartsForEpoch(a.sess.Epoch().Active())
 		if idx >= 0 && idx < len(parts) {
-			_ = a.sess.BuyPart(parts[idx].ID, 1)
+			a.buyPart(parts[idx].ID)
 		}
 	case ui.TabTools:
 		if tool, ok := ui.ToolByIndex(a.sess.Catalog(), idx); ok {
-			_ = a.sess.UnlockTool(tool)
+			a.unlockTool(tool)
 		}
 	case ui.TabCertify, ui.TabBookshelf:
 		// Numeric slots only apply on Workshop and Tools tabs.
+	}
+}
+
+func (a *App) buyPart(partID string) {
+	if err := a.sess.BuyPart(partID, 1); err == nil {
+		a.triggerSave()
+	}
+}
+
+func (a *App) unlockTool(tool catalog.BenchTool) {
+	if err := a.sess.UnlockTool(tool); err == nil {
+		a.triggerSave()
+	}
+}
+
+func (a *App) jumpHour() {
+	_, _ = a.sess.JumpHours(jumpDuration, jumpMaxSteps)
+	a.vp.SpawnCreditPopup("+60s JUMP")
+	a.triggerSave()
+}
+
+func (a *App) toggleOverride() {
+	a.sess.SetOverrideJumper(!a.sess.Arena().OverrideJumper())
+	a.triggerSave()
+}
+
+func (a *App) certifyEpoch() {
+	if _, err := a.sess.CertifyEpoch(); err == nil {
+		a.triggerSave()
+	}
+}
+
+func (a *App) triggerSave() {
+	if a.onSave != nil {
+		a.onSave()
 	}
 }
 

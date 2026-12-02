@@ -10,7 +10,7 @@ GORUN ?= $(GOCMD) run
 GOTEST ?= $(GOCMD) test
 OPENSPEC ?= openspec
 
-.PHONY: all bench bench-baseline build commit generate generate-stringer lint mockery openspec openspec-list openspec-validate openspec-view run test test-coverage tidy update-baseline
+.PHONY: all bench bench-baseline build commit generate generate-stringer lint mockery openspec openspec-list openspec-validate openspec-view run serve-web test test-coverage tidy update-baseline wasm
 
 bench: ## Runs benchmark suites
 	$(GOTEST) -run=^$$ -bench=. -benchmem ./...
@@ -52,6 +52,13 @@ openspec-view: ## Launches interactive OpenSpec dashboard
 
 run: ## Runs the workbench command
 	cd $(COMMAND_PATH) && $(GORUN) -race . $(ARGS)
+
+wasm: ## Builds the WebAssembly PWA bundle for phones and browsers
+	GOOS=js GOARCH=wasm $(GOCMD) build -buildvcs=false -o web/breadbored.wasm ./cmd/breadbored
+
+serve-web: wasm ## Serves the Wasm PWA on port 8080 for local phone testing over Wi-Fi
+	@echo "Open http://$$(ipconfig getifaddr en0 2>/dev/null || echo localhost):8080 on your phone"
+	python3 -m http.server 8080 --directory web
 
 test: ## Runs the go test suite
 	mkdir -p docs

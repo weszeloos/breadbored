@@ -1,4 +1,4 @@
-// Package main launches the 60 FPS Ebitengine desktop client for breadbored.
+// Package main launches the 60 FPS Ebitengine desktop & WebAssembly client for breadbored.
 package main
 
 import (
@@ -8,6 +8,7 @@ import (
 
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/weszeloos/breadbored/internal/client"
+	"github.com/weszeloos/breadbored/internal/save"
 	"github.com/weszeloos/breadbored/internal/session"
 	"github.com/weszeloos/spork/pkg/chrono"
 	"github.com/weszeloos/spork/pkg/errors"
@@ -17,6 +18,7 @@ import (
 const (
 	defaultRigID   = "workbench-bit0"
 	defaultRigName = "Bit 0 Prototype Breadboard"
+	defaultSlotKey = "primary.save"
 	windowTitle    = "breadbored — Jump hours, quiet wires."
 	simTicksPerSec = 10
 )
@@ -24,22 +26,31 @@ const (
 func main() {
 	ctx := context.Background()
 
-	if err := runDesktop(ctx); err != nil {
-		log.Error(ctx, err, "breadbored desktop client exited with error")
+	if err := runClient(ctx); err != nil {
+		log.Error(ctx, err, "breadbored client exited with error")
 		os.Exit(1)
 	}
 }
 
-func runDesktop(_ context.Context) error {
+func runClient(ctx context.Context) error {
+	clk := chrono.NewSystemClock()
+
 	sess, err := session.New(session.Config{
 		ID:      defaultRigID,
 		Name:    defaultRigName,
 		FixedDT: time.Second / simTicksPerSec,
-		Clock:   chrono.NewSystemClock(),
+		Clock:   clk,
 	})
 	if err != nil {
 		return err
 	}
+
+	store, err := save.NewStore(defaultBlobStore(), []byte("breadbored-local-seal"), clk)
+	if err != nil {
+		return err
+	}
+
+	_, _ = store.Load(ctx, defaultSlotKey, sess)
 
 	app, err := client.NewApp(sess)
 	if err != nil {
@@ -47,12 +58,16 @@ func runDesktop(_ context.Context) error {
 	}
 	defer app.Close()
 
+	app.SetOnSave(func() {
+		_ = store.Save(ctx, defaultSlotKey, sess)
+	})
+
 	ebiten.SetWindowSize(client.DefaultWidth, client.DefaultHeight)
 	ebiten.SetWindowTitle(windowTitle)
 	ebiten.SetWindowResizingMode(ebiten.WindowResizingModeEnabled)
 
 	if err := ebiten.RunGame(app); err != nil {
-		return errors.NewStartError(err, "breadbored", "run desktop game loop")
+		return errors.NewStartError(err, "breadbored", "run client game loop")
 	}
 
 	return nil
