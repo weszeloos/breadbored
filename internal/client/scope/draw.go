@@ -455,9 +455,9 @@ func (w *Widget) screenBaseColor() color.RGBA {
 	case ThemeDigitalDSO:
 		return color.RGBA{R: 9, G: 12, B: 17, A: 255}
 	case ThemeTealCRT:
-		return color.RGBA{R: 7, G: 38, B: 46, A: 255}
+		return color.RGBA{R: 18, G: 96, B: 114, A: 255}
 	default:
-		return color.RGBA{R: 7, G: 38, B: 46, A: 255}
+		return color.RGBA{R: 18, G: 96, B: 114, A: 255}
 	}
 }
 
@@ -499,9 +499,9 @@ func (w *Widget) graticuleColors() (color.NRGBA, color.NRGBA) {
 	case ThemeDigitalDSO:
 		return color.NRGBA{R: 38, G: 48, B: 64, A: a}, color.NRGBA{R: 58, G: 72, B: 94, A: axisA}
 	case ThemeTealCRT:
-		return color.NRGBA{R: 4, G: 20, B: 26, A: a}, color.NRGBA{R: 2, G: 12, B: 16, A: axisA}
+		return color.NRGBA{R: 5, G: 30, B: 38, A: a}, color.NRGBA{R: 3, G: 18, B: 24, A: axisA}
 	default:
-		return color.NRGBA{R: 4, G: 20, B: 26, A: a}, color.NRGBA{R: 2, G: 12, B: 16, A: axisA}
+		return color.NRGBA{R: 5, G: 30, B: 38, A: a}, color.NRGBA{R: 3, G: 18, B: 24, A: axisA}
 	}
 }
 

@@ -29,7 +29,7 @@ func Fragment(dstPos vec4, srcPos vec2, color vec4) vec4 {
 	s4 := imageSrc0At(samplePos - vec2(0.0, offset))
 	avg := (s1.rgb + s2.rgb + s3.rgb + s4.rgb) * 0.25
 
-	bloom := max(avg-vec3(0.20, 0.36, 0.42), vec3(0.0)) * 1.15
+	bloom := max(avg-vec3(0.28, 0.46, 0.54), vec3(0.0)) * 1.15
 	col := center.rgb + bloom
 
 	// Subtle horizontal CRT scanlines.
