@@ -13,37 +13,44 @@ import (
 	"github.com/weszeloos/sprocketry/pkg/spatial"
 )
 
-func TestScopeChannelsBezelHitTestAndNilDraw(t *testing.T) {
+func TestScopeControlsKnobsAndUpdate(t *testing.T) {
 	t.Parallel()
 
 	w := scope.NewWidget()
 	assert.True(t, w.ChannelEnabled(scope.ChPower))
-	assert.True(t, w.ChannelEnabled(scope.ChThermal))
-	assert.True(t, w.ChannelEnabled(scope.ChSNR))
 	assert.False(t, w.ChannelEnabled(scope.ChThroughput))
-	assert.False(t, w.ChannelEnabled(scope.Channel(99)))
+	assert.Equal(t, "100ms/DIV", w.TimebaseLabel())
+	assert.Equal(t, "P31", w.PersistLabel())
 
-	w.SetChannelEnabled(scope.ChThroughput, true)
+	bounds := spatial.NewRect(10, 500, 860, 186)
+	ctrls := w.Controls(bounds)
+	require.Len(t, ctrls, 6) // 4 channels + TIME/DIV + PERSIST knobs
+
+	// Hit-test CH4 toggle.
+	hit := w.HitTest(ctrls[3].Rect.Center(), bounds)
+	assert.Equal(t, scope.ControlChannel, hit.Kind)
+	assert.True(t, w.ApplyControl(hit))
 	assert.True(t, w.ChannelEnabled(scope.ChThroughput))
-	w.ToggleChannel(scope.ChThroughput)
-	assert.False(t, w.ChannelEnabled(scope.ChThroughput))
-	assert.Len(t, w.Channels(), 4)
 
-	bounds := spatial.NewRect(10, 500, 860, 150)
-	btns := w.BezelButtons(bounds)
-	require.Len(t, btns, 4)
+	// Hit-test TIME/DIV knob.
+	hit = w.HitTest(ctrls[4].Rect.Center(), bounds)
+	assert.Equal(t, scope.ControlTimebase, hit.Kind)
+	assert.True(t, w.ApplyControl(hit))
+	assert.Equal(t, "200ms/DIV", w.TimebaseLabel())
 
-	ch, hit := w.HitTest(btns[3].Rect.Center(), bounds)
-	assert.True(t, hit)
-	assert.Equal(t, scope.ChThroughput, ch)
+	// Hit-test PERSIST knob.
+	hit = w.HitTest(ctrls[5].Rect.Center(), bounds)
+	assert.Equal(t, scope.ControlPersist, hit.Kind)
+	assert.True(t, w.ApplyControl(hit))
+	assert.Equal(t, "LONG", w.PersistLabel())
 
-	_, hit = w.HitTest(spatial.Vec2{X: 0, Y: 0}, bounds)
-	assert.False(t, hit)
+	assert.False(t, w.ApplyControl(scope.ControlHit{Kind: scope.ControlNone}))
+
+	eq := physics.Solve(catalog.Bit0Breadboard, physics.StarterSpec())
+	w.Update(0.016, eq)
 
 	bench, err := diagnostics.NewBench(16)
 	require.NoError(t, err)
-	bench.Record(physics.Solve(catalog.Bit0Breadboard, physics.StarterSpec()))
-
-	// Nil-safe draw in headless tests.
+	bench.Record(eq)
 	w.Draw(nil, bench, bounds)
 }

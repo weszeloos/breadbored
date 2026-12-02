@@ -108,7 +108,9 @@ func (a *App) StepFrame(dt time.Duration, poll func(input.Binding) bool) error {
 	}
 
 	a.audio.Update(dt)
-	a.vp.Update(dt.Seconds(), a.sess.Equilibrium())
+	eq := a.sess.Equilibrium()
+	a.vp.Update(dt.Seconds(), eq)
+	a.scope.Update(dt.Seconds(), eq)
 
 	a.autoSaveAcc += dt
 	if a.autoSaveAcc >= autoSaveInterval {
@@ -122,9 +124,7 @@ func (a *App) StepFrame(dt time.Duration, poll func(input.Binding) bool) error {
 // HandleTap dispatches a screen-space finger tap or mouse click against HUD and scope hitboxes.
 func (a *App) HandleTap(pt spatial.Vec2) ui.HitResult {
 	lay := ui.ComputeLayout(float64(a.width), float64(a.height))
-	if ch, ok := a.scope.HitTest(pt, lay.ScopeRect); ok {
-		a.scope.ToggleChannel(ch)
-
+	if ctrl := a.scope.HitTest(pt, lay.ScopeRect); a.scope.ApplyControl(ctrl) {
 		return ui.HitResult{Kind: ui.HitNone}
 	}
 
