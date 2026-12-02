@@ -161,6 +161,7 @@ const (
 	rippleBaseSpeed   = 9.5
 	twoPi             = 2.0 * math.Pi
 	optionCount3      = 3
+	illumSteps        = 5
 	dashSegmentPx     = 6.0
 	dashGapPx         = 5.0
 	minSidePanelWidth = 200.0
@@ -176,7 +177,7 @@ func NewWidget() *Widget {
 		timebaseIdx: 1, // 100ms/DIV
 		persistIdx:  0, // FAST
 		gainIdx:     1, // 1x calibrated vertical scale
-		illumIdx:    1, // MED
+		illumIdx:    2, // MED
 		theme:       ThemeTealCRT,
 		noiseLevel:  0.15,
 		clockFactor: 1.0,
@@ -293,9 +294,16 @@ func (w *Widget) CyclePersist() {
 	w.persistIdx = (w.persistIdx + 1) % optionCount3
 }
 
-// CycleIllum cycles graticule backlight brightness (DIM -> MED -> BRIGHT).
+// CycleIllum cycles CRT flood backlight & graticule illumination (OFF -> LOW -> MED -> HI -> MAX).
 func (w *Widget) CycleIllum() {
-	w.illumIdx = (w.illumIdx + 1) % optionCount3
+	w.illumIdx = (w.illumIdx + 1) % illumSteps
+}
+
+// SetIllum sets the CRT flood illumination step (0=OFF .. 4=MAX).
+func (w *Widget) SetIllum(step int) {
+	if step >= 0 && step < illumSteps {
+		w.illumIdx = step
+	}
 }
 
 // CycleTheme cycles the display theme (CRT -> DARK -> P31 -> DSO).
@@ -366,9 +374,9 @@ func (w *Widget) PersistLabel() string {
 	return labels[w.persistIdx]
 }
 
-// IllumLabel returns the active graticule backlight label.
+// IllumLabel returns the active CRT flood illumination label.
 func (w *Widget) IllumLabel() string {
-	labels := [optionCount3]string{"DIM", "MED", "HI"}
+	labels := [illumSteps]string{"OFF", "LOW", "MED", "HI", "MAX"}
 
 	return labels[w.illumIdx]
 }
@@ -511,16 +519,18 @@ func rightPanelControls(right spatial.Rect) []BezelControl {
 	w := max(0, right.Width()-panelPadding*2)
 	tall := right.Height() >= 340
 
-	dialR, dialCY, btnY, btnGap, persCY := knobRadiusLarge, right.Min.Y+62, right.Min.Y+26, 29.0, right.Max.Y-38
+	dialR, dialCY, btnY, btnGap, knobY := knobRadiusLarge, right.Min.Y+62, right.Min.Y+32, 32.0, right.Max.Y-38
 	if tall {
-		dialR, dialCY, btnY, btnGap, persCY = 28.0, right.Min.Y+110, right.Min.Y+56, 38.0, right.Max.Y-82
+		dialR, dialCY, btnY, btnGap, knobY = 28.0, right.Min.Y+110, right.Min.Y+56, 38.0, right.Max.Y-82
 	}
 
-	dialCX := x + w*0.30
+	dialCX := x + w*0.28
 	dialBox := (dialR + knobHitPad) * 2
 	btnX := x + w*0.56
 	btnW := max(0, x+w-btnX)
-	persBox := (knobRadiusSmall + knobHitPad) * 2
+	knobBox := (knobRadiusSmall + knobHitPad) * 2
+	persCX := x + w*0.24
+	illumCX := x + w*0.58
 
 	return []BezelControl{
 		{
@@ -532,20 +542,20 @@ func rightPanelControls(right spatial.Rect) []BezelControl {
 			Rect: spatial.NewRect(btnX, btnY, btnW, actionBtnH),
 		},
 		{
-			Hit:  ControlHit{Kind: ControlIllum},
+			Hit:  ControlHit{Kind: ControlMaximize},
 			Rect: spatial.NewRect(btnX, btnY+btnGap, btnW, actionBtnH),
 		},
 		{
-			Hit:  ControlHit{Kind: ControlMaximize},
+			Hit:  ControlHit{Kind: ControlTheme},
 			Rect: spatial.NewRect(btnX, btnY+btnGap*2, btnW, actionBtnH),
 		},
 		{
-			Hit:  ControlHit{Kind: ControlTheme},
-			Rect: spatial.NewRect(btnX, btnY+btnGap*3, btnW, actionBtnH),
+			Hit:  ControlHit{Kind: ControlPersist},
+			Rect: spatial.NewRect(persCX-knobBox/2, knobY-knobBox/2, knobBox, knobBox),
 		},
 		{
-			Hit:  ControlHit{Kind: ControlPersist},
-			Rect: spatial.NewRect(dialCX-persBox/2, persCY-persBox/2, persBox, persBox),
+			Hit:  ControlHit{Kind: ControlIllum},
+			Rect: spatial.NewRect(illumCX-knobBox/2, knobY-knobBox/2, knobBox, knobBox),
 		},
 	}
 }

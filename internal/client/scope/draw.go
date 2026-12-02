@@ -372,7 +372,8 @@ func (w *Widget) drawRightPanelControl(dst *ebiten.Image, ctrl BezelControl, dia
 	case ControlHold:
 		w.drawPillButton(dst, ctrl.Rect, "TRIG: "+w.HoldLabel(), w.holdFrozen, color.RGBA{R: 245, G: 95, B: 95, A: 255})
 	case ControlIllum:
-		w.drawPillButton(dst, ctrl.Rect, "ILLUM: "+w.IllumLabel(), w.illumIdx == 2, color.RGBA{R: 120, G: 235, B: 185, A: 255})
+		drawRotaryKnob(dst, ctrl.Rect.Center().X, ctrl.Rect.Center().Y, knobRadiusSmall, knobAngleStep(w.illumIdx, illumSteps))
+		w.drawText(dst, "ILLUM: "+w.IllumLabel(), ctrl.Rect.Center().X-28, ctrl.Rect.Center().Y+knobRadiusSmall+3, fontTiny, color.RGBA{R: 180, G: 192, B: 206, A: 255})
 	case ControlMaximize:
 		maxLabel := "VIEW: MAX"
 		if w.expanded {
@@ -463,14 +464,15 @@ func (w *Widget) screenBaseColor() color.RGBA {
 	}
 }
 
-// litScreenColor applies a gentle phosphor-flood backlight boost as PERS steps FAST -> P31 -> LONG.
+// litScreenColor applies the 5-step ILLUM rotary dial (OFF -> MAX) to the analog CRT glass flood,
+// independent of PERS so persistence trails stay clean while backlight intensity dials up smoothly.
 func (w *Widget) litScreenColor() color.RGBA {
 	base := w.screenBaseColor()
 	if w.theme == ThemeDigitalDSO {
 		return base
 	}
 
-	flood := [optionCount3]float64{1.0, 1.28, 1.62}[w.persistIdx]
+	flood := [illumSteps]float64{0.42, 0.72, 1.0, 1.55, 2.25}[w.illumIdx]
 
 	return color.RGBA{
 		R: scaleByte(base.R, flood),
@@ -517,7 +519,7 @@ func (w *Widget) channelColor(cfg ChannelConfig) color.RGBA {
 }
 
 func (w *Widget) graticuleColors() (color.NRGBA, color.NRGBA) {
-	alphaScale := [optionCount3]uint8{90, 155, 225}
+	alphaScale := [illumSteps]uint8{65, 110, 155, 200, 240}
 	a := alphaScale[w.illumIdx]
 	axisA := min(255, a+25)
 
@@ -666,9 +668,17 @@ func drawDashedCursor(dst *ebiten.Image, b spatial.Rect, y float64, col color.Co
 }
 
 func knobAngle(idx int) float64 {
-	angles := [optionCount3]float64{-2.25, -1.57, -0.85}
+	return knobAngleStep(idx, optionCount3)
+}
 
-	return angles[idx%optionCount3]
+func knobAngleStep(idx, steps int) float64 {
+	if steps <= 1 {
+		return -math.Pi / 2
+	}
+
+	t := float64(idx%steps) / float64(steps-1)
+
+	return -2.35 + t*1.56
 }
 
 func channelLastValue(sum diagnostics.TelemetrySummary, ch Channel) float64 {
