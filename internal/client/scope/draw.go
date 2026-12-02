@@ -85,7 +85,7 @@ func (w *Widget) updateCRTBuffer(bench *diagnostics.Bench, cw, ch int) {
 		fadeAlpha = 215
 	}
 
-	base := w.screenBaseColor()
+	base := w.litScreenColor()
 
 	// Non-premultiplied NRGBA fill prevents cyan channel blow-out at low persistence alpha.
 	vector.FillRect(
@@ -461,6 +461,32 @@ func (w *Widget) screenBaseColor() color.RGBA {
 	default:
 		return color.RGBA{R: 18, G: 96, B: 114, A: 255}
 	}
+}
+
+// litScreenColor applies a gentle phosphor-flood backlight boost as PERS steps FAST -> P31 -> LONG.
+func (w *Widget) litScreenColor() color.RGBA {
+	base := w.screenBaseColor()
+	if w.theme == ThemeDigitalDSO {
+		return base
+	}
+
+	flood := [optionCount3]float64{1.0, 1.28, 1.62}[w.persistIdx]
+
+	return color.RGBA{
+		R: scaleByte(base.R, flood),
+		G: scaleByte(base.G, flood),
+		B: scaleByte(base.B, flood),
+		A: 255,
+	}
+}
+
+func scaleByte(v uint8, mul float64) uint8 {
+	scaled := float64(v) * mul
+	if scaled >= 255 {
+		return 255
+	}
+
+	return uint8(scaled)
 }
 
 func (w *Widget) channelColor(cfg ChannelConfig) color.RGBA {
