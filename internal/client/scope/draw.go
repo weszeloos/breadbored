@@ -70,14 +70,14 @@ func (w *Widget) faceplatePalette() faceplatePalette {
 		}
 	}
 
-	// Authentic vintage laboratory putty-cream enamel with dark charcoal silkscreen lettering.
+	// Crisp vintage laboratory off-white enamel with dark charcoal silkscreen lettering.
 	return faceplatePalette{
-		fill:         color.RGBA{R: 204, G: 200, B: 188, A: 255},
+		fill:         color.RGBA{R: 234, G: 232, B: 226, A: 255},
 		border:       color.RGBA{R: 62, G: 66, B: 72, A: 255},
-		rule:         color.RGBA{R: 142, G: 138, B: 126, A: 255},
-		labelPrimary: color.RGBA{R: 28, G: 32, B: 38, A: 255},
-		labelMuted:   color.RGBA{R: 72, G: 76, B: 82, A: 255},
-		hoodOuter:    color.RGBA{R: 42, G: 46, B: 52, A: 255},
+		rule:         color.RGBA{R: 168, G: 166, B: 158, A: 255},
+		labelPrimary: color.RGBA{R: 22, G: 26, B: 32, A: 255},
+		labelMuted:   color.RGBA{R: 76, G: 80, B: 86, A: 255},
+		hoodOuter:    color.RGBA{R: 40, G: 44, B: 50, A: 255},
 	}
 }
 
