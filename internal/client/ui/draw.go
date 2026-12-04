@@ -44,6 +44,10 @@ func (h *HUD) Draw(dst *ebiten.Image, sess *session.Session, lay Layout) {
 	case TabWorkshop, TabTools:
 		// Rendered via interactive Buttons above.
 	}
+
+	w := lay.TopBar.Width()
+	totalH := max(lay.DrawerRect.Max.Y, lay.ScopeRect.Max.Y) + panelPadding
+	h.DrawSettingsOverlay(dst, w, totalH)
 }
 
 func (h *HUD) drawTopBar(dst *ebiten.Image, sess *session.Session, lay Layout) {

@@ -376,6 +376,27 @@ func (s *Session) Restore(snap StateSnapshot) error {
 	return s.recomputeEquilibrium()
 }
 
+// Reset wipes all owned parts, unlocked tools, completed epochs, and ledger balances back to Bit 0.
+func (s *Session) Reset() error {
+	for _, part := range s.cat.AllParts() {
+		if err := s.rack.SetCount(part.ID, 0); err != nil {
+			return err
+		}
+	}
+
+	if err := s.reg.Restore(catalog.Bit0Breadboard, 0); err != nil {
+		return err
+	}
+
+	s.bench.SetUnlockedMask(0)
+	s.rack.SetBinGrade(inventory.BinStandard)
+	_ = s.auto.RestoreCompleted(nil)
+	s.arena.SetOverrideJumper(false)
+	s.ledger = pipeline.Ledger{}
+
+	return s.recomputeEquilibrium()
+}
+
 // Catalog returns the session's hardware catalog.
 func (s *Session) Catalog() *catalog.Catalog { return s.cat }
 

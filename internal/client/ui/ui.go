@@ -53,6 +53,7 @@ type Layout struct {
 type HUD struct {
 	activeTab Tab
 	faceSrc   *text.GoTextFaceSource
+	settings  *SettingsModal
 }
 
 const (
@@ -83,6 +84,8 @@ const (
 	HitToggleOverride
 	// HitCertifyEpoch attempts to certify the active epoch.
 	HitCertifyEpoch
+	// HitToggleSettings opens or closes the 19" Workbench Settings Rack.
+	HitToggleSettings
 )
 
 const (
@@ -106,7 +109,13 @@ func NewHUD() *HUD {
 	return &HUD{
 		activeTab: TabWorkshop,
 		faceSrc:   src,
+		settings:  NewSettingsModal(),
 	}
+}
+
+// Settings returns the diegetic 19" Settings Rack modal controller.
+func (h *HUD) Settings() *SettingsModal {
+	return h.settings
 }
 
 // ActiveTab returns the currently selected drawer tab.
@@ -209,7 +218,9 @@ func (h *HUD) HitTest(pt spatial.Vec2, sess *session.Session, lay Layout) HitRes
 
 func topBarButtons(sess *session.Session, bar spatial.Rect) []Button {
 	y := bar.Max.Y - topBtnH - 8
-	ovX := bar.Max.X - topBtnW - panelPadding
+	cfgW := 70.0
+	cfgX := bar.Max.X - cfgW - panelPadding
+	ovX := cfgX - topBtnW - 8
 	jumpX := ovX - topBtnW - 8
 
 	ovLabel := "OVR: OFF"
@@ -236,6 +247,13 @@ func topBarButtons(sess *session.Session, bar spatial.Rect) []Button {
 			Fill:   ovFill,
 			Border: ovBorder,
 			Action: HitResult{Kind: HitToggleOverride},
+		},
+		{
+			Rect:   spatial.NewRect(cfgX, y, cfgW, topBtnH),
+			Label:  "[CFG]",
+			Fill:   color.RGBA{R: 32, G: 38, B: 48, A: 255},
+			Border: color.RGBA{R: 120, G: 140, B: 168, A: 255},
+			Action: HitResult{Kind: HitToggleSettings},
 		},
 	}
 }

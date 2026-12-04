@@ -57,6 +57,7 @@ const (
 	actCertify       input.Action = "certify_epoch"
 	actScreenshot    input.Action = "screenshot"
 	actZoomScope     input.Action = "zoom_scope"
+	actSettings      input.Action = "toggle_settings"
 	jumpDuration                  = 60 * time.Second
 	jumpMaxSteps                  = 120
 	autoSaveInterval              = 10 * time.Second
@@ -158,13 +159,26 @@ func (a *App) StepFrame(dt time.Duration, poll func(input.Binding) bool) error {
 
 // HandleTap dispatches a screen-space finger tap or mouse click against HUD and scope hitboxes.
 func (a *App) HandleTap(pt spatial.Vec2) ui.HitResult {
+	if a.hud.Settings().IsOpen() {
+		a.handleSettingsTap(pt)
+
+		return ui.HitResult{Kind: ui.HitNone}
+	}
+
 	lay := ui.ComputeLayout(float64(a.width), float64(a.height))
 	if ctrl := a.scope.HitTest(pt, a.scopeRectFor(lay)); a.scope.ApplyControl(ctrl) {
+		a.syncScopeThemeToPrefs()
+
 		return ui.HitResult{Kind: ui.HitNone}
 	}
 
 	hit := a.hud.HitTest(pt, a.sess, lay)
+	a.dispatchHUDHit(hit)
 
+	return hit
+}
+
+func (a *App) dispatchHUDHit(hit ui.HitResult) {
 	switch hit.Kind {
 	case ui.HitSelectTab:
 		a.hud.SetTab(hit.Tab)
@@ -178,11 +192,51 @@ func (a *App) HandleTap(pt spatial.Vec2) ui.HitResult {
 		a.toggleOverride()
 	case ui.HitCertifyEpoch:
 		a.certifyEpoch()
+	case ui.HitToggleSettings:
+		a.hud.Settings().ToggleOpen()
 	case ui.HitNone:
 		// No interactive target under pointer.
 	}
+}
 
-	return hit
+func (a *App) handleSettingsTap(pt spatial.Vec2) {
+	hit := a.hud.Settings().HitTest(pt, float64(a.width), float64(a.height))
+
+	switch hit.Kind {
+	case ui.CfgSaveNow:
+		a.hud.Settings().SetLastSaveStatus("SEALED " + time.Now().Format("15:04:05"))
+		a.triggerSave()
+	case ui.CfgExecuteReset:
+		_ = a.sess.Reset()
+		a.hud.Settings().SetLastSaveStatus("BENCH WIPED")
+		a.vp.SpawnCreditPopup("BENCH WIPED")
+		a.triggerSave()
+	case ui.CfgClose, ui.CfgNone, ui.CfgToggleSafetyGuard:
+		// Modal-local state only.
+	case ui.CfgToggleMasterAudio, ui.CfgToggleAmbientHum, ui.CfgToggleCRTCurved,
+		ui.CfgSelectSkin, ui.CfgSelectScopeTheme, ui.CfgSelectVolume, ui.CfgToggleAccountLink:
+		a.ApplyPreferences()
+		a.triggerSave()
+	}
+}
+
+// ApplyPreferences syncs HUD SettingsModal preferences onto the oscilloscope and audio mixer.
+func (a *App) ApplyPreferences() {
+	p := a.hud.Settings().Prefs()
+	a.scope.SetSkinIndex(p.FaceplateSkin)
+	a.scope.SetThemeIndex(p.ScopeTheme)
+	a.scope.SetCRTCurved(p.CRTCurved)
+
+	mix := a.audio.Mixer()
+	_ = mix.SetBusMuted(ebitaudio.BusMaster, !p.MasterSound)
+	_ = mix.SetBusMuted(ebitaudio.BusAmbient, !p.AmbientHum)
+	_ = mix.SetBusVolume(ebitaudio.BusMaster, a.hud.Settings().VolumeGain())
+}
+
+func (a *App) syncScopeThemeToPrefs() {
+	p := a.hud.Settings().Prefs()
+	p.ScopeTheme = int(a.scope.Theme())
+	a.hud.Settings().SetPrefs(p)
 }
 
 // Draw renders the hardware arena viewport, live oscilloscope HUD, and workshop drawer.
@@ -292,6 +346,10 @@ func (a *App) handleActions() {
 		a.scope.ToggleExpanded()
 	}
 
+	if a.router.JustPressed(actSettings) {
+		a.hud.Settings().ToggleOpen()
+	}
+
 	for i := range hotkeySlots {
 		if a.router.JustPressed(slotAction(i)) {
 			a.triggerSlot(i)
@@ -368,6 +426,7 @@ func buildInputRouter() *input.Router {
 	r.Bind(actCertify, input.Binding{Keys: []ebiten.Key{ebiten.KeyC}})
 	r.Bind(actScreenshot, input.Binding{Keys: []ebiten.Key{ebiten.KeyS}})
 	r.Bind(actZoomScope, input.Binding{Keys: []ebiten.Key{ebiten.KeyZ}})
+	r.Bind(actSettings, input.Binding{Keys: []ebiten.Key{ebiten.KeyEscape}})
 
 	digitKeys := [hotkeySlots]ebiten.Key{
 		ebiten.KeyDigit1, ebiten.KeyDigit2, ebiten.KeyDigit3,

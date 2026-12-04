@@ -83,3 +83,64 @@ func TestResponsiveLayoutsAndHitTesting(t *testing.T) {
 
 	hud.Draw(nil, sess, port)
 }
+
+func TestSettingsRackSafetyGuard(t *testing.T) {
+	t.Parallel()
+
+	m := ui.NewSettingsModal()
+	assert.False(t, m.IsOpen())
+	assert.False(t, m.SafetyGuardOpen())
+
+	m.SetOpen(true)
+	assert.True(t, m.IsOpen())
+
+	// Before guard is lifted, CfgExecuteReset is not exposed in Controls.
+	ctrlsClosed := m.Controls(1280, 720)
+	for _, c := range ctrlsClosed {
+		assert.NotEqual(t, ui.CfgExecuteReset, c.Hit.Kind)
+
+		if c.Hit.Kind == ui.CfgToggleSafetyGuard {
+			hit := m.HitTest(c.Rect.Center(), 1280, 720)
+			assert.Equal(t, ui.CfgToggleSafetyGuard, hit.Kind)
+		}
+	}
+
+	assert.True(t, m.SafetyGuardOpen())
+
+	executedReset := false
+
+	for _, c := range m.Controls(1280, 720) {
+		if c.Hit.Kind == ui.CfgExecuteReset {
+			hit := m.HitTest(c.Rect.Center(), 1280, 720)
+			assert.Equal(t, ui.CfgExecuteReset, hit.Kind)
+			executedReset = true
+		}
+	}
+
+	assert.True(t, executedReset)
+	assert.False(t, m.SafetyGuardOpen())
+}
+
+func TestSettingsRackControlsAndPersistence(t *testing.T) {
+	t.Parallel()
+
+	m := ui.NewSettingsModal()
+	m.SetOpen(true)
+
+	for _, c := range m.Controls(1280, 720) {
+		if (c.Hit.Kind == ui.CfgSelectSkin && c.Hit.Index == 1) ||
+			(c.Hit.Kind == ui.CfgSelectScopeTheme && c.Hit.Index == 3) ||
+			(c.Hit.Kind == ui.CfgSelectVolume && c.Hit.Index == 1) {
+			m.HitTest(c.Rect.Center(), 1280, 720)
+		}
+	}
+
+	raw, err := m.MarshalPrefs()
+	require.NoError(t, err)
+
+	restored := ui.NewSettingsModal()
+	require.NoError(t, restored.UnmarshalPrefs(raw))
+	assert.Equal(t, 1, restored.Prefs().FaceplateSkin)
+	assert.Equal(t, 3, restored.Prefs().ScopeTheme)
+	assert.InDelta(t, 0.50, restored.VolumeGain(), 1e-6)
+}

@@ -2,8 +2,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"flag"
+	"io"
 	"os"
 	"time"
 
@@ -12,15 +14,28 @@ import (
 	"github.com/weszeloos/breadbored/internal/client/scope"
 	"github.com/weszeloos/breadbored/internal/save"
 	"github.com/weszeloos/breadbored/internal/session"
+	"github.com/weszeloos/spork/pkg/blob"
 	"github.com/weszeloos/spork/pkg/chrono"
 	"github.com/weszeloos/spork/pkg/errors"
 	"github.com/weszeloos/spork/pkg/log"
 )
 
+type cliOptions struct {
+	shotPath     string
+	shotFrames   int
+	shotDir      string
+	scopeMax     bool
+	scopeTheme   string
+	scopeIllum   int
+	openSettings bool
+	guardOpen    bool
+}
+
 const (
 	defaultRigID        = "workbench-bit0"
 	defaultRigName      = "Bit 0 Prototype Breadboard"
 	defaultSlotKey      = "primary.save"
+	defaultPrefsKey     = "settings.json"
 	defaultShotDir      = "/Users/weszeloos/idle/screenshots"
 	defaultShotFrames   = 45
 	defaultIllumStep    = 2
@@ -33,23 +48,28 @@ const (
 func main() {
 	ctx := context.Background()
 
-	shotPath := flag.String("screenshot", "", "capture a PNG screenshot to this path and exit")
-	shotFrames := flag.Int("screenshot-frames", defaultShotFrames, "frames to render before auto-screenshot")
-	shotDir := flag.String("screenshot-dir", defaultShotDir, "directory for S-key screenshots")
-	scopeMax := flag.Bool("scope-max", false, "start with the OSC-457b oscilloscope maximized over the arena")
-	scopeTheme := flag.String("scope-theme", "crt", "initial oscilloscope display theme: crt, dark, p31, or dso")
-	scopeIllum := flag.Int("scope-illum", defaultIllumStep, "initial oscilloscope ILLUM dial step (0=OFF .. 4=MAX)")
+	var opts cliOptions
+
+	flag.StringVar(&opts.shotPath, "screenshot", "", "capture a PNG screenshot to this path and exit")
+	flag.IntVar(&opts.shotFrames, "screenshot-frames", defaultShotFrames, "frames to render before auto-screenshot")
+	flag.StringVar(&opts.shotDir, "screenshot-dir", defaultShotDir, "directory for S-key screenshots")
+	flag.BoolVar(&opts.scopeMax, "scope-max", false, "start with the OSC-457b oscilloscope maximized over the arena")
+	flag.StringVar(&opts.scopeTheme, "scope-theme", "", "override oscilloscope display theme: crt, dark, p31, or dso")
+	flag.IntVar(&opts.scopeIllum, "scope-illum", defaultIllumStep, "initial oscilloscope ILLUM dial step (0=OFF .. 4=MAX)")
+	flag.BoolVar(&opts.openSettings, "open-settings", false, "open the 19-inch Workbench Settings Rack on startup")
+	flag.BoolVar(&opts.guardOpen, "guard-open", false, "lift the red bench-wipe safety guard when --open-settings is active")
 
 	flag.Parse()
 
-	if err := runClient(ctx, *shotPath, *shotFrames, *shotDir, *scopeMax, *scopeTheme, *scopeIllum); err != nil {
+	if err := runClient(ctx, opts); err != nil {
 		log.Error(ctx, err, "breadbored client exited with error")
 		os.Exit(1)
 	}
 }
 
-func runClient(ctx context.Context, shotPath string, shotFrames int, shotDir string, scopeMax bool, scopeTheme string, scopeIllum int) error {
+func runClient(ctx context.Context, opts cliOptions) error {
 	clk := chrono.NewSystemClock()
+	blobs := defaultBlobStore()
 
 	sess, err := session.New(session.Config{
 		ID:      defaultRigID,
@@ -61,7 +81,7 @@ func runClient(ctx context.Context, shotPath string, shotFrames int, shotDir str
 		return err
 	}
 
-	store, err := save.NewStore(defaultBlobStore(), []byte("breadbored-local-seal"), clk)
+	store, err := save.NewStore(blobs, []byte("breadbored-local-seal"), clk)
 	if err != nil {
 		return err
 	}
@@ -74,31 +94,14 @@ func runClient(ctx context.Context, shotPath string, shotFrames int, shotDir str
 	}
 	defer app.Close()
 
+	loadPrefs(ctx, blobs, app)
+
 	app.SetOnSave(func() {
 		_ = store.Save(ctx, defaultSlotKey, sess)
+		savePrefs(ctx, blobs, app)
 	})
-	app.SetScreenshotDir(shotDir)
-
-	if scopeMax {
-		app.Scope().ToggleExpanded()
-	}
-
-	switch scopeTheme {
-	case "dark":
-		app.Scope().SetTheme(scope.ThemeDarkCRT)
-	case "p31":
-		app.Scope().SetTheme(scope.ThemeMonoP31)
-	case "dso":
-		app.Scope().SetTheme(scope.ThemeDigitalDSO)
-	}
-
-	app.Scope().SetIllum(scopeIllum)
-
-	if shotPath != "" {
-		_, _ = sess.JumpHours(autoShotWarmup, autoShotWarmupSteps)
-
-		app.ScheduleAutoScreenshot(shotPath, shotFrames, true)
-	}
+	app.SetScreenshotDir(opts.shotDir)
+	applyStartupOverrides(app, sess, opts)
 
 	ebiten.SetWindowSize(client.DefaultWidth, client.DefaultHeight)
 	ebiten.SetWindowTitle(windowTitle)
@@ -109,4 +112,54 @@ func runClient(ctx context.Context, shotPath string, shotFrames int, shotDir str
 	}
 
 	return nil
+}
+
+func applyStartupOverrides(app *client.App, sess *session.Session, opts cliOptions) {
+	if opts.scopeMax {
+		app.Scope().ToggleExpanded()
+	}
+
+	switch opts.scopeTheme {
+	case "crt":
+		app.Scope().SetTheme(scope.ThemeTealCRT)
+	case "dark":
+		app.Scope().SetTheme(scope.ThemeDarkCRT)
+	case "p31":
+		app.Scope().SetTheme(scope.ThemeMonoP31)
+	case "dso":
+		app.Scope().SetTheme(scope.ThemeDigitalDSO)
+	}
+
+	app.Scope().SetIllum(opts.scopeIllum)
+
+	if opts.openSettings {
+		app.HUD().Settings().SetOpen(true)
+		app.HUD().Settings().SetSafetyGuardOpen(opts.guardOpen)
+	}
+
+	if opts.shotPath != "" {
+		_, _ = sess.JumpHours(autoShotWarmup, autoShotWarmupSteps)
+
+		app.ScheduleAutoScreenshot(opts.shotPath, opts.shotFrames, true)
+	}
+}
+
+func loadPrefs(ctx context.Context, blobs blob.Store, app *client.App) {
+	rc, _, err := blobs.Get(ctx, defaultPrefsKey)
+	if err != nil {
+		return
+	}
+	defer func() { _ = rc.Close() }()
+
+	raw, err := io.ReadAll(rc)
+	if err == nil && app.HUD().Settings().UnmarshalPrefs(raw) == nil {
+		app.ApplyPreferences()
+	}
+}
+
+func savePrefs(ctx context.Context, blobs blob.Store, app *client.App) {
+	raw, err := app.HUD().Settings().MarshalPrefs()
+	if err == nil {
+		_, _ = blobs.Put(ctx, defaultPrefsKey, bytes.NewReader(raw))
+	}
 }

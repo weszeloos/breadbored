@@ -30,6 +30,9 @@ type ControlKind uint8
 // DisplayTheme selects the oscilloscope display style (analog sea-teal CRT, mono P31, or modern DSO).
 type DisplayTheme uint8
 
+// FaceplateSkin selects the physical instrument chassis finish.
+type FaceplateSkin uint8
+
 // ControlHit reports which bezel control was clicked or tapped.
 type ControlHit struct {
 	Kind    ControlKind
@@ -75,6 +78,8 @@ type Widget struct {
 	gainIdx     int
 	illumIdx    int
 	theme       DisplayTheme
+	skin        FaceplateSkin
+	crtCurved   bool
 	acCoupled   bool
 	holdFrozen  bool
 	expanded    bool
@@ -134,6 +139,19 @@ const (
 )
 
 const (
+	// SkinBrushedSilver is the default cool brushed-silver enamel (auto-gunmetal in DSO mode).
+	SkinBrushedSilver FaceplateSkin = iota
+	// SkinMatteGunmetal is a dark anodized charcoal chassis across all scope modes.
+	SkinMatteGunmetal
+	// SkinVintagePutty is a warm 1970s putty-cream laboratory enamel.
+	SkinVintagePutty
+	// SkinAnodizedNavy is a deep aerospace blue-slate chassis finish.
+	SkinAnodizedNavy
+
+	skinCount = 4
+)
+
+const (
 	defaultSampleCap  = 256
 	gridRows          = 8
 	gridCols          = 10
@@ -180,6 +198,8 @@ func NewWidget() *Widget {
 		gainIdx:     1, // 1x calibrated vertical scale
 		illumIdx:    2, // MED
 		theme:       ThemeTealCRT,
+		skin:        SkinBrushedSilver,
+		crtCurved:   true,
 		sweepPos:    0.62,
 		noiseLevel:  0.15,
 		clockFactor: 1.0,
@@ -338,6 +358,44 @@ func (w *Widget) ThemeLabel() string {
 	labels := [themeCount]string{"CRT", "DARK", "P31", "DSO"}
 
 	return labels[w.theme]
+}
+
+// SetSkin selects the physical instrument faceplate skin.
+func (w *Widget) SetSkin(skin FaceplateSkin) {
+	if skin < FaceplateSkin(skinCount) {
+		w.skin = skin
+	}
+}
+
+// SetSkinIndex selects the faceplate skin from a 0..3 integer index without int->uint8 casts.
+func (w *Widget) SetSkinIndex(idx int) {
+	skins := [skinCount]FaceplateSkin{SkinBrushedSilver, SkinMatteGunmetal, SkinVintagePutty, SkinAnodizedNavy}
+	if idx >= 0 && idx < skinCount {
+		w.SetSkin(skins[idx])
+	}
+}
+
+// SetThemeIndex selects the display theme from a 0..3 integer index without int->uint8 casts.
+func (w *Widget) SetThemeIndex(idx int) {
+	themes := [themeCount]DisplayTheme{ThemeTealCRT, ThemeDarkCRT, ThemeMonoP31, ThemeDigitalDSO}
+	if idx >= 0 && idx < themeCount {
+		w.SetTheme(themes[idx])
+	}
+}
+
+// Skin returns the active faceplate skin.
+func (w *Widget) Skin() FaceplateSkin {
+	return w.skin
+}
+
+// SetCRTCurved enables or disables curved CRT glass barrel distortion & scanlines.
+func (w *Widget) SetCRTCurved(curved bool) {
+	w.crtCurved = curved
+}
+
+// CRTCurved reports whether CRT glass barrel curvature & scanlines are enabled.
+func (w *Widget) CRTCurved() bool {
+	return w.crtCurved
 }
 
 // CouplingLabel returns "AC" or "DC".

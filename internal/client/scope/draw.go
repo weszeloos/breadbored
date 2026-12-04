@@ -59,7 +59,7 @@ func (w *Widget) Draw(dst *ebiten.Image, bench *diagnostics.Bench, bounds spatia
 }
 
 func (w *Widget) faceplatePalette() faceplatePalette {
-	if w.theme == ThemeDigitalDSO {
+	if w.skin == SkinMatteGunmetal || (w.skin == SkinBrushedSilver && w.theme == ThemeDigitalDSO) {
 		return faceplatePalette{
 			fill:         color.RGBA{R: 34, G: 39, B: 46, A: 255},
 			border:       color.RGBA{R: 88, G: 102, B: 118, A: 255},
@@ -67,6 +67,28 @@ func (w *Widget) faceplatePalette() faceplatePalette {
 			labelPrimary: color.RGBA{R: 195, G: 208, B: 222, A: 255},
 			labelMuted:   color.RGBA{R: 140, G: 158, B: 176, A: 255},
 			hoodOuter:    color.RGBA{R: 158, G: 162, B: 156, A: 255},
+		}
+	}
+
+	if w.skin == SkinVintagePutty {
+		return faceplatePalette{
+			fill:         color.RGBA{R: 204, G: 200, B: 188, A: 255},
+			border:       color.RGBA{R: 62, G: 66, B: 72, A: 255},
+			rule:         color.RGBA{R: 142, G: 138, B: 126, A: 255},
+			labelPrimary: color.RGBA{R: 28, G: 32, B: 38, A: 255},
+			labelMuted:   color.RGBA{R: 72, G: 76, B: 82, A: 255},
+			hoodOuter:    color.RGBA{R: 42, G: 46, B: 52, A: 255},
+		}
+	}
+
+	if w.skin == SkinAnodizedNavy {
+		return faceplatePalette{
+			fill:         color.RGBA{R: 36, G: 50, B: 70, A: 255},
+			border:       color.RGBA{R: 96, G: 128, B: 168, A: 255},
+			rule:         color.RGBA{R: 64, G: 84, B: 112, A: 255},
+			labelPrimary: color.RGBA{R: 215, G: 228, B: 245, A: 255},
+			labelMuted:   color.RGBA{R: 148, G: 172, B: 202, A: 255},
+			hoodOuter:    color.RGBA{R: 165, G: 175, B: 188, A: 255},
 		}
 	}
 
@@ -91,7 +113,7 @@ func (w *Widget) drawCRT(dst *ebiten.Image, bench *diagnostics.Bench, crtRect sp
 		w.updateCRTBuffer(bench, cw, ch)
 	}
 
-	if w.shader != nil && w.theme != ThemeDigitalDSO {
+	if w.shader != nil && w.crtCurved && w.theme != ThemeDigitalDSO {
 		op := &ebiten.DrawRectShaderOptions{}
 		op.GeoM.Translate(crtRect.Min.X, crtRect.Min.Y)
 		op.Images[0] = w.crtBuf
