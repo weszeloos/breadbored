@@ -2,72 +2,127 @@ package ui
 
 import (
 	"image/color"
+	"math"
 
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/vector"
 	"github.com/weszeloos/sprocketry/pkg/spatial"
 )
 
-// DrawSettingsOverlay renders the translucent backdrop and 19" diegetic Settings Rack.
+// DrawSettingsOverlay renders the exposed 19" EIA rack rails, inter-unit ribbon cable gap,
+// and two independent brushed-metal rackmount modules (U1 & U2).
 func (h *HUD) DrawSettingsOverlay(dst *ebiten.Image, width, height float64) {
 	if dst == nil || !h.settings.IsOpen() {
 		return
 	}
 
-	vector.FillRect(dst, 0, 0, float32(width), float32(height), color.NRGBA{R: 4, G: 7, B: 12, A: 190}, false)
+	vector.FillRect(dst, 0, 0, float32(width), float32(height), color.NRGBA{R: 4, G: 6, B: 10, A: 198}, false)
 
-	r := h.settings.ModalRect(width, height)
-	h.drawRackChassis(dst, r)
+	rack := h.settings.ModalRect(width, height)
+	u1, u2 := rackUnitRects(rack)
 
-	innerX := r.Min.X + 34
-	innerW := max(0, r.Width()-68)
+	h.drawExposedRackFrame(dst, rack, u1, u2)
+	h.drawRackUnitChassis(dst, u1, "UNIT 01 // ACOUSTICS & OPTICS MODULE", true)
+	h.drawRackUnitChassis(dst, u2, "UNIT 02 // CHASSIS DRAWER, ACCESS BADGE & SAFETY", false)
 
-	h.drawToggleSwitchRow(dst, innerX, r.Min.Y+52, innerW)
-	h.drawPartsBinDrawer(dst, innerX, r.Min.Y+162, innerW)
-	h.drawSMDCarrierReels(dst, innerX, r.Min.Y+286, innerW)
-	h.drawBottomKeycardAndGuard(dst, innerX, r.Min.Y+402, innerW)
+	innerX := u1.Min.X + 32
+	innerW := max(0, u1.Width()-64)
+
+	h.drawToggleSwitchRow(dst, innerX, u1.Min.Y+44, innerW)
+	h.drawSMDCarrierReels(dst, innerX, u1.Min.Y+150, innerW)
+	h.drawPartsBinDrawer(dst, innerX, u2.Min.Y+38, innerW)
+	h.drawBottomKeycardAndGuard(dst, innerX, u2.Min.Y+160, innerW)
 }
 
-func (h *HUD) drawRackChassis(dst *ebiten.Image, r spatial.Rect) {
-	// Brushed dark-anodized 19" EIA rackmount unit + side mounting ears.
-	chassisFill := color.RGBA{R: 26, G: 31, B: 38, A: 255}
-	earFill := color.RGBA{R: 38, G: 44, B: 54, A: 255}
-	rimCol := color.RGBA{R: 96, G: 112, B: 132, A: 255}
+func (h *HUD) drawExposedRackFrame(dst *ebiten.Image, rack, u1, u2 spatial.Rect) {
+	// Dark recessed 19-inch rack cabinet interior visible above, below, and between U1 & U2.
+	vector.FillRect(dst, float32(rack.Min.X), float32(rack.Min.Y), float32(rack.Width()), float32(rack.Height()), color.RGBA{R: 10, G: 12, B: 16, A: 255}, false)
+	vector.StrokeRect(dst, float32(rack.Min.X), float32(rack.Min.Y), float32(rack.Width()), float32(rack.Height()), 2.0, color.RGBA{R: 52, G: 60, B: 72, A: 255}, false)
 
-	vector.FillRect(dst, float32(r.Min.X), float32(r.Min.Y), float32(r.Width()), float32(r.Height()), chassisFill, false)
-	vector.FillRect(dst, float32(r.Min.X), float32(r.Min.Y), 24, float32(r.Height()), earFill, false)
-	vector.FillRect(dst, float32(r.Max.X-24), float32(r.Min.Y), 24, float32(r.Height()), earFill, false)
-	vector.StrokeRect(dst, float32(r.Min.X), float32(r.Min.Y), float32(r.Width()), float32(r.Height()), 2.0, rimCol, false)
+	// Exposed left and right vertical EIA-310 steel mounting rails with square cage-nut holes.
+	railW := float32(30.0)
+	railFill := color.RGBA{R: 42, G: 48, B: 58, A: 255}
+	railEdge := color.RGBA{R: 84, G: 96, B: 112, A: 255}
 
-	// 4 corner rackmount screws.
+	vector.FillRect(dst, float32(rack.Min.X+2), float32(rack.Min.Y+2), railW, float32(rack.Height()-4), railFill, false)
+	vector.FillRect(dst, float32(rack.Max.X-32), float32(rack.Min.Y+2), railW, float32(rack.Height()-4), railFill, false)
+	vector.StrokeLine(dst, float32(rack.Min.X+32), float32(rack.Min.Y+2), float32(rack.Min.X+32), float32(rack.Max.Y-2), 1.2, railEdge, false)
+	vector.StrokeLine(dst, float32(rack.Max.X-32), float32(rack.Min.Y+2), float32(rack.Max.X-32), float32(rack.Max.Y-2), 1.2, railEdge, false)
+
+	for hy := rack.Min.Y + 8; hy < rack.Max.Y-10; hy += 16 {
+		drawCageNutHole(dst, rack.Min.X+13, hy)
+		drawCageNutHole(dst, rack.Max.X-21, hy)
+	}
+
+	// Visible grey IDC ribbon cable & braided ground strap bridging across the 20px gap between U1 and U2!
+	gapY := float32(u1.Max.Y)
+	gapH := float32(u2.Min.Y - u1.Max.Y)
+	ribX := float32(rack.Min.X + 128)
+
+	vector.FillRect(dst, ribX, gapY, 68, gapH, color.RGBA{R: 78, G: 84, B: 94, A: 255}, false)
+	vector.FillRect(dst, ribX, gapY, 5, gapH, color.RGBA{R: 185, G: 48, B: 54, A: 255}, false) // Red pin-1 stripe!
+
+	for sx := ribX + 8; sx < ribX+66; sx += 6 {
+		vector.StrokeLine(dst, sx, gapY, sx, gapY+gapH, 1.0, color.RGBA{R: 52, G: 58, B: 66, A: 255}, false)
+	}
+
+	// Copper braided ground strap on right side of gap.
+	strapX := float32(rack.Max.X - 165)
+	vector.FillRect(dst, strapX, gapY, 16, gapH, color.RGBA{R: 168, G: 122, B: 74, A: 255}, false)
+}
+
+func drawCageNutHole(dst *ebiten.Image, x, y float64) {
+	vector.FillRect(dst, float32(x), float32(y), 8, 8, color.RGBA{R: 14, G: 16, B: 22, A: 255}, false)
+	vector.StrokeRect(dst, float32(x), float32(y), 8, 8, 1.0, color.RGBA{R: 72, G: 82, B: 96, A: 255}, false)
+}
+
+func (h *HUD) drawRackUnitChassis(dst *ebiten.Image, u spatial.Rect, title string, showClose bool) {
+	chassisFill := color.RGBA{R: 28, G: 33, B: 41, A: 255}
+	earFill := color.RGBA{R: 46, G: 53, B: 64, A: 255}
+	bevelTop := color.RGBA{R: 118, G: 134, B: 154, A: 255}
+	bevelBot := color.RGBA{R: 14, G: 17, B: 22, A: 255}
+
+	vector.FillRect(dst, float32(u.Min.X), float32(u.Min.Y), float32(u.Width()), float32(u.Height()), chassisFill, false)
+	vector.FillRect(dst, float32(u.Min.X), float32(u.Min.Y), 24, float32(u.Height()), earFill, false)
+	vector.FillRect(dst, float32(u.Max.X-24), float32(u.Min.Y), 24, float32(u.Height()), earFill, false)
+
+	// Top specular bevel + bottom shadow lip so each rack unit reads as thick milled aluminum.
+	vector.StrokeLine(dst, float32(u.Min.X), float32(u.Min.Y+1), float32(u.Max.X), float32(u.Min.Y+1), 1.6, bevelTop, false)
+	vector.StrokeLine(dst, float32(u.Min.X), float32(u.Max.Y-1), float32(u.Max.X), float32(u.Max.Y-1), 2.0, bevelBot, false)
+	vector.StrokeRect(dst, float32(u.Min.X), float32(u.Min.Y), float32(u.Width()), float32(u.Height()), 1.2, color.RGBA{R: 76, G: 88, B: 106, A: 255}, false)
+
+	// 4 oval rack-ear slots + captive screws bolting the unit onto the EIA rails.
 	screws := [4]spatial.Vec2{
-		{X: r.Min.X + 12, Y: r.Min.Y + 22},
-		{X: r.Max.X - 12, Y: r.Min.Y + 22},
-		{X: r.Min.X + 12, Y: r.Max.Y - 22},
-		{X: r.Max.X - 12, Y: r.Max.Y - 22},
+		{X: u.Min.X + 12, Y: u.Min.Y + 20},
+		{X: u.Max.X - 12, Y: u.Min.Y + 20},
+		{X: u.Min.X + 12, Y: u.Max.Y - 20},
+		{X: u.Max.X - 12, Y: u.Max.Y - 20},
 	}
 
 	for _, sc := range screws {
-		vector.FillCircle(dst, float32(sc.X), float32(sc.Y), 5.0, color.RGBA{R: 165, G: 174, B: 186, A: 255}, true)
-		vector.StrokeLine(dst, float32(sc.X-3), float32(sc.Y-2), float32(sc.X+3), float32(sc.Y+2), 1.4, color.RGBA{R: 28, G: 32, B: 38, A: 255}, true)
+		vector.FillRect(dst, float32(sc.X-7), float32(sc.Y-4), 14, 8, color.RGBA{R: 22, G: 26, B: 32, A: 255}, false)
+		vector.FillCircle(dst, float32(sc.X), float32(sc.Y), 4.8, color.RGBA{R: 182, G: 190, B: 202, A: 255}, true)
+		vector.StrokeLine(dst, float32(sc.X-3), float32(sc.Y), float32(sc.X+3), float32(sc.Y), 1.3, color.RGBA{R: 34, G: 38, B: 44, A: 255}, true)
+		vector.StrokeLine(dst, float32(sc.X), float32(sc.Y-3), float32(sc.X), float32(sc.Y+3), 1.3, color.RGBA{R: 34, G: 38, B: 44, A: 255}, true)
 	}
 
-	h.drawText(dst, "SYS-CFG // WORKBENCH INSTRUMENT RACK", r.Min.X+34, r.Min.Y+14, fontHeader, color.RGBA{R: 228, G: 236, B: 246, A: 255})
-	vector.StrokeLine(dst, float32(r.Min.X+34), float32(r.Min.Y+42), float32(r.Max.X-34), float32(r.Min.Y+42), 1.0, color.RGBA{R: 62, G: 74, B: 92, A: 255}, false)
+	h.drawText(dst, title, u.Min.X+32, u.Min.Y+10, fontMedium, color.RGBA{R: 220, G: 232, B: 245, A: 255})
+	vector.StrokeLine(dst, float32(u.Min.X+32), float32(u.Min.Y+34), float32(u.Max.X-32), float32(u.Min.Y+34), 1.0, color.RGBA{R: 58, G: 70, B: 86, A: 255}, false)
 
-	// Close latch button.
-	closeRect := spatial.NewRect(r.Max.X-106, r.Min.Y+10, 74, 26)
-	vector.FillRect(dst, float32(closeRect.Min.X), float32(closeRect.Min.Y), float32(closeRect.Width()), float32(closeRect.Height()), color.RGBA{R: 68, G: 30, B: 38, A: 255}, false)
-	vector.StrokeRect(dst, float32(closeRect.Min.X), float32(closeRect.Min.Y), float32(closeRect.Width()), float32(closeRect.Height()), 1.2, color.RGBA{R: 215, G: 90, B: 100, A: 255}, false)
-	h.drawText(dst, "[ESC] X", closeRect.Min.X+10, closeRect.Min.Y+6, fontSmall, color.RGBA{R: 245, G: 225, B: 228, A: 255})
+	if showClose {
+		closeRect := spatial.NewRect(u.Max.X-112, u.Min.Y+6, 80, 24)
+		vector.FillRect(dst, float32(closeRect.Min.X), float32(closeRect.Min.Y), float32(closeRect.Width()), float32(closeRect.Height()), color.RGBA{R: 78, G: 30, B: 38, A: 255}, false)
+		vector.StrokeRect(dst, float32(closeRect.Min.X), float32(closeRect.Min.Y), float32(closeRect.Width()), float32(closeRect.Height()), 1.2, color.RGBA{R: 225, G: 95, B: 105, A: 255}, false)
+		h.drawText(dst, "[ESC] X", closeRect.Min.X+12, closeRect.Min.Y+5, fontSmall, color.RGBA{R: 250, G: 232, B: 235, A: 255})
+	}
 }
 
 func (h *HUD) drawToggleSwitchRow(dst *ebiten.Image, x, y, w float64) {
 	prefs := h.settings.Prefs()
 	titles := [3]string{"MASTER AUDIO", "LAB COIL HUM", "CRT GLASS FX"}
 	states := [3]bool{prefs.MasterSound, prefs.AmbientHum, prefs.CRTCurved}
-	onLabels := [3]string{"ON", "HUM ON", "CURVED"}
-	offLabels := [3]string{"MUTED", "QUIET", "FLAT"}
+	onLabels := [3]string{"AUDIO LIVE", "COIL HUM ON", "CURVED CRT"}
+	offLabels := [3]string{"MUTED", "SILENT BENCH", "FLAT PANEL"}
 
 	for i, ctrl := range toggleSwitchControls(x, y, w) {
 		h.drawBatHandleSwitchCard(dst, ctrl.Rect, titles[i], states[i], onLabels[i], offLabels[i])
@@ -76,55 +131,84 @@ func (h *HUD) drawToggleSwitchRow(dst *ebiten.Image, x, y, w float64) {
 
 func (h *HUD) drawBatHandleSwitchCard(dst *ebiten.Image, r spatial.Rect, title string, on bool, onLbl, offLbl string) {
 	vector.FillRect(dst, float32(r.Min.X), float32(r.Min.Y), float32(r.Width()), float32(r.Height()), color.RGBA{R: 20, G: 24, B: 31, A: 255}, false)
-	vector.StrokeRect(dst, float32(r.Min.X), float32(r.Min.Y), float32(r.Width()), float32(r.Height()), 1.2, color.RGBA{R: 64, G: 76, B: 94, A: 255}, false)
+	vector.StrokeRect(dst, float32(r.Min.X), float32(r.Min.Y), float32(r.Width()), float32(r.Height()), 1.2, color.RGBA{R: 62, G: 74, B: 92, A: 255}, false)
 
-	h.drawText(dst, title, r.Min.X+12, r.Min.Y+8, fontSmall, color.RGBA{R: 195, G: 210, B: 228, A: 255})
+	h.drawText(dst, title, r.Min.X+12, r.Min.Y+8, fontSmall, color.RGBA{R: 185, G: 202, B: 222, A: 255})
 
-	// Indicator LED.
-	ledCol := color.RGBA{R: 48, G: 54, B: 62, A: 255}
+	// Jewel-bezel indicator lamp.
+	ledRim := color.RGBA{R: 92, G: 102, B: 116, A: 255}
+	ledCol := color.RGBA{R: 46, G: 50, B: 58, A: 255}
 	status := offLbl
 
 	if on {
-		ledCol = color.RGBA{R: 65, G: 240, B: 135, A: 255}
+		ledCol = color.RGBA{R: 65, G: 245, B: 135, A: 255}
 		status = onLbl
 	}
 
-	vector.FillCircle(dst, float32(r.Max.X-16), float32(r.Min.Y+14), 4.0, ledCol, true)
-	h.drawText(dst, status, r.Min.X+12, r.Max.Y-22, fontMedium, color.RGBA{R: 232, G: 240, B: 248, A: 255})
+	vector.FillCircle(dst, float32(r.Min.X+18), float32(r.Max.Y-18), 5.5, ledRim, true)
+	vector.FillCircle(dst, float32(r.Min.X+18), float32(r.Max.Y-18), 3.8, ledCol, true)
+	h.drawText(dst, status, r.Min.X+30, r.Max.Y-24, fontSmall, color.RGBA{R: 232, G: 240, B: 248, A: 255})
 
-	// Tactile chrome hex bushing + metal bat-handle lever on right half of card.
-	cx := r.Max.X - 48
-	cy := r.Min.Y + 54
+	// Stamped brushed-steel Switchcraft ON/OFF legend plate + 6-sided hex nut + 3D bat lever.
+	cx := r.Max.X - 46
+	cy := r.Min.Y + 48
 
-	vector.FillCircle(dst, float32(cx), float32(cy), 14.0, color.RGBA{R: 112, G: 122, B: 136, A: 255}, true)
-	vector.FillCircle(dst, float32(cx), float32(cy), 9.5, color.RGBA{R: 28, G: 32, B: 38, A: 255}, true)
+	vector.FillRect(dst, float32(cx-18), float32(cy-32), 36, 64, color.RGBA{R: 54, G: 62, B: 74, A: 255}, false)
+	vector.StrokeRect(dst, float32(cx-18), float32(cy-32), 36, 64, 1.0, color.RGBA{R: 130, G: 142, B: 158, A: 255}, false)
+	h.drawText(dst, "ON", cx-7, cy-30, 9.5, color.RGBA{R: 228, G: 236, B: 244, A: 255})
+	h.drawText(dst, "OFF", cx-9, cy+20, 9.5, color.RGBA{R: 175, G: 185, B: 198, A: 255})
 
-	tipY := cy + 17
-	shaftCol := color.RGBA{R: 175, G: 184, B: 196, A: 255}
+	drawHexNut(dst, cx, cy, 13.0)
+	vector.FillCircle(dst, float32(cx), float32(cy), 6.5, color.RGBA{R: 18, G: 22, B: 28, A: 255}, true)
+
+	tipY := cy + 16
+	tipX := cx + 2
 
 	if on {
-		tipY = cy - 17
-		shaftCol = color.RGBA{R: 230, G: 238, B: 246, A: 255}
+		tipY = cy - 16
+		tipX = cx - 2
 	}
 
-	vector.StrokeLine(dst, float32(cx), float32(cy), float32(cx), float32(tipY), 5.0, shaftCol, true)
-	vector.FillCircle(dst, float32(cx), float32(tipY), 4.5, shaftCol, true)
+	// Drop shadow + chrome shaft + specular ball tip.
+	vector.StrokeLine(dst, float32(cx+2), float32(cy+2), float32(tipX+2), float32(tipY+2), 6.0, color.NRGBA{R: 0, G: 0, B: 0, A: 140}, true)
+	vector.StrokeLine(dst, float32(cx), float32(cy), float32(tipX), float32(tipY), 5.5, color.RGBA{R: 188, G: 198, B: 212, A: 255}, true)
+	vector.StrokeLine(dst, float32(cx-1), float32(cy), float32(tipX-1), float32(tipY), 2.0, color.RGBA{R: 245, G: 250, B: 255, A: 255}, true)
+	vector.FillCircle(dst, float32(tipX), float32(tipY), 5.0, color.RGBA{R: 225, G: 234, B: 244, A: 255}, true)
+	vector.FillCircle(dst, float32(tipX-1.5), float32(tipY-1.5), 1.8, color.RGBA{R: 255, G: 255, B: 255, A: 255}, true)
+}
+
+func drawHexNut(dst *ebiten.Image, cx, cy, radius float64) {
+	var path vector.Path
+
+	for i := range 6 {
+		ang := float64(i)*math.Pi/3.0 - math.Pi/6.0
+		px := float32(cx + math.Cos(ang)*radius)
+		py := float32(cy + math.Sin(ang)*radius)
+
+		if i == 0 {
+			path.MoveTo(px, py)
+		} else {
+			path.LineTo(px, py)
+		}
+	}
+
+	path.Close()
+
+	opts := &vector.DrawPathOptions{AntiAlias: true}
+	opts.ColorScale.ScaleWithColor(color.RGBA{R: 158, G: 171, B: 189, A: 255})
+	vector.FillPath(dst, &path, nil, opts)
+	vector.StrokeCircle(dst, float32(cx), float32(cy), float32(radius*0.82), 1.2, color.RGBA{R: 215, G: 224, B: 235, A: 255}, true)
 }
 
 func (h *HUD) drawPartsBinDrawer(dst *ebiten.Image, x, y, w float64) {
-	// Pull-out clear polycarbonate storage bin drawer with molded handle lip.
-	bay := spatial.NewRect(x, y, w, 108)
-	vector.FillRect(dst, float32(bay.Min.X), float32(bay.Min.Y), float32(bay.Width()), float32(bay.Height()), color.RGBA{R: 17, G: 22, B: 30, A: 255}, false)
-	vector.StrokeRect(dst, float32(bay.Min.X), float32(bay.Min.Y), float32(bay.Width()), float32(bay.Height()), 1.4, color.RGBA{R: 82, G: 118, B: 142, A: 255}, false)
+	// Recessed dark cabinet slot + clear acrylic Raaco parts-bin organizer drawer with 3D pull handle.
+	bay := spatial.NewRect(x, y, w, 110)
+	vector.FillRect(dst, float32(bay.Min.X), float32(bay.Min.Y), float32(bay.Width()), float32(bay.Height()), color.RGBA{R: 13, G: 18, B: 24, A: 255}, false)
+	vector.StrokeRect(dst, float32(bay.Min.X), float32(bay.Min.Y), float32(bay.Width()), float32(bay.Height()), 1.5, color.RGBA{R: 86, G: 132, B: 158, A: 255}, false)
 
-	h.drawText(dst, "PULL-OUT PARTS DRAWER // FACEPLATE FINISHES", x+12, y+7, fontSmall, color.RGBA{R: 155, G: 210, B: 235, A: 255})
+	h.drawText(dst, "CLEAR ACRYLIC COMPONENT DRAWER // FACEPLATE BINS", x+12, y+6, fontSmall, color.RGBA{R: 165, G: 220, B: 245, A: 255})
 
-	// Molded center drawer pull handle at bottom lip.
-	pullW := 110.0
-	pullX := bay.Center().X - pullW/2
-	vector.FillRect(dst, float32(pullX), float32(bay.Max.Y-9), float32(pullW), 7, color.RGBA{R: 92, G: 126, B: 148, A: 255}, false)
-
-	labels := [cfgSkinCount]string{"BIN 1: SILVER", "BIN 2: GUNMETAL", "BIN 3: PUTTY", "BIN 4: NAVY LAB"}
+	labels := [cfgSkinCount]string{"SILVER", "GUNMETAL", "PUTTY", "NAVY LAB"}
 	swatches := [cfgSkinCount]color.RGBA{
 		{R: 214, G: 216, B: 214, A: 255},
 		{R: 34, G: 39, B: 46, A: 255},
@@ -135,155 +219,13 @@ func (h *HUD) drawPartsBinDrawer(dst *ebiten.Image, x, y, w float64) {
 	activeSkin := h.settings.Prefs().FaceplateSkin
 
 	for i, ctrl := range partsBinControls(x, y, w) {
-		r := ctrl.Rect
-		selected := i == activeSkin
-		border := color.RGBA{R: 68, G: 96, B: 116, A: 255}
-		fill := color.RGBA{R: 24, G: 34, B: 44, A: 255}
-
-		if selected {
-			border = color.RGBA{R: 75, G: 245, B: 165, A: 255}
-			fill = color.RGBA{R: 26, G: 52, B: 52, A: 255}
-		}
-
-		vector.FillRect(dst, float32(r.Min.X), float32(r.Min.Y), float32(r.Width()), float32(r.Height()), fill, false)
-		vector.StrokeRect(dst, float32(r.Min.X), float32(r.Min.Y), float32(r.Width()), float32(r.Height()), 1.4, border, false)
-
-		// Physical faceplate metal swatch sitting inside the compartment.
-		vector.FillRect(dst, float32(r.Min.X+10), float32(r.Min.Y+8), float32(r.Width()-20), 26, swatches[i], false)
-		vector.StrokeRect(dst, float32(r.Min.X+10), float32(r.Min.Y+8), float32(r.Width()-20), 26, 1.0, color.RGBA{R: 95, G: 105, B: 118, A: 255}, false)
-
-		h.drawText(dst, labels[i], r.Min.X+10, r.Min.Y+42, fontSmall, color.RGBA{R: 225, G: 235, B: 245, A: 255})
-	}
-}
-
-func (h *HUD) drawSMDCarrierReels(dst *ebiten.Image, x, y, w float64) {
-	gap := 16.0
-	stripW := max(0, (w-gap)/2)
-	prefs := h.settings.Prefs()
-
-	scopeLabels := [cfgThemeCount]string{"CRT", "DARK", "P31", "DSO"}
-	volLabels := [cfgVolumeSteps]string{"25%", "50%", "75%", "100%"}
-
-	h.drawSingleSMDStrip(dst, x, y, stripW, "SMD REEL // DEFAULT SCOPE", scopeLabels[:], prefs.ScopeTheme, CfgSelectScopeTheme)
-	h.drawSingleSMDStrip(dst, x+stripW+gap, y, stripW, "SMD REEL // OUTPUT GAIN", volLabels[:], prefs.VolumeStep, CfgSelectVolume)
-}
-
-func (h *HUD) drawSingleSMDStrip(dst *ebiten.Image, x, y, w float64, title string, labels []string, activeIdx int, kind SettingsActionKind) {
-	h.drawText(dst, title, x+4, y+2, fontSmall, color.RGBA{R: 195, G: 210, B: 228, A: 255})
-
-	// 7-inch SMD reel hub icon on left.
-	hubCX := x + 20
-	hubCY := y + 54
-	vector.FillCircle(dst, float32(hubCX), float32(hubCY), 18.0, color.RGBA{R: 42, G: 50, B: 64, A: 255}, true)
-	vector.StrokeCircle(dst, float32(hubCX), float32(hubCY), 18.0, 1.5, color.RGBA{R: 120, G: 136, B: 158, A: 255}, true)
-	vector.FillCircle(dst, float32(hubCX), float32(hubCY), 6.0, color.RGBA{R: 18, G: 22, B: 28, A: 255}, true)
-
-	// Black conductive EIA-481 carrier tape strip + punched sprocket feed holes along top edge.
-	tapeX := x + 38
-	tapeY := y + 22
-	tapeW := max(0, w-40)
-	tapeH := 66.0
-
-	vector.FillRect(dst, float32(tapeX), float32(tapeY), float32(tapeW), float32(tapeH), color.RGBA{R: 14, G: 16, B: 20, A: 255}, false)
-	vector.StrokeRect(dst, float32(tapeX), float32(tapeY), float32(tapeW), float32(tapeH), 1.2, color.RGBA{R: 72, G: 80, B: 94, A: 255}, false)
-
-	for hx := tapeX + 10; hx < tapeX+tapeW-6; hx += 14 {
-		vector.FillCircle(dst, float32(hx), float32(tapeY+8), 2.6, color.RGBA{R: 42, G: 48, B: 58, A: 255}, true)
+		drawAcrylicFaceplateCubby(dst, h, ctrl.Rect, labels[i], swatches[i], i == activeSkin)
 	}
 
-	for i, ctrl := range smdStripPockets(x, y, w, kind, len(labels)) {
-		r := ctrl.Rect
-		selected := i == activeIdx
-		pFill := color.RGBA{R: 26, G: 30, B: 38, A: 255}
-		pBorder := color.RGBA{R: 68, G: 76, B: 90, A: 255}
-
-		if selected {
-			// Amber Kapton tape highlight over active SMD pocket.
-			pFill = color.RGBA{R: 92, G: 62, B: 18, A: 255}
-			pBorder = color.RGBA{R: 255, G: 190, B: 55, A: 255}
-		}
-
-		vector.FillRect(dst, float32(r.Min.X), float32(r.Min.Y), float32(r.Width()), float32(r.Height()), pFill, false)
-		vector.StrokeRect(dst, float32(r.Min.X), float32(r.Min.Y), float32(r.Width()), float32(r.Height()), 1.4, pBorder, false)
-		h.drawText(dst, labels[i], r.Min.X+8, r.Min.Y+14, fontSmall, color.RGBA{R: 238, G: 242, B: 248, A: 255})
-	}
-}
-
-func (h *HUD) drawBottomKeycardAndGuard(dst *ebiten.Image, x, y, w float64) {
-	gap := 16.0
-	leftW := max(0, w*0.58-gap/2)
-	rightX := x + leftW + gap
-	rightW := max(0, w-leftW-gap)
-
-	h.drawKeycardBay(dst, spatial.NewRect(x, y, leftW, 118))
-	h.drawGuardedResetBay(dst, spatial.NewRect(rightX, y, rightW, 118))
-}
-
-func (h *HUD) drawKeycardBay(dst *ebiten.Image, bay spatial.Rect) {
-	// Green ENIG PCB Operator Keycard with gold edge-connector fingers.
-	vector.FillRect(dst, float32(bay.Min.X), float32(bay.Min.Y), float32(bay.Width()), float32(bay.Height()), color.RGBA{R: 18, G: 34, B: 28, A: 255}, false)
-	vector.StrokeRect(dst, float32(bay.Min.X), float32(bay.Min.Y), float32(bay.Width()), float32(bay.Height()), 1.4, color.RGBA{R: 62, G: 138, B: 96, A: 255}, false)
-
-	// Gold PCB edge-connector fingers along top edge.
-	for fx := bay.Min.X + 14; fx < bay.Max.X-18; fx += 12 {
-		vector.FillRect(dst, float32(fx), float32(bay.Min.Y+2), 7, 6, color.RGBA{R: 225, G: 185, B: 65, A: 255}, false)
-	}
-
-	acct := h.settings.Prefs().AccountHandle
-	linkLabel := "LINK KEYCARD"
-	status := "ID: LOCAL BENCH (OFFLINE)"
-
-	if acct != "" {
-		linkLabel = "EJECT KEYCARD"
-		status = "ID: " + acct
-	}
-
-	h.drawText(dst, status, bay.Min.X+12, bay.Min.Y+16, fontMedium, color.RGBA{R: 175, G: 245, B: 205, A: 255})
-	h.drawText(dst, "SAVE SEAL: "+h.settings.lastSaveStatus, bay.Min.X+12, bay.Min.Y+40, fontSmall, color.RGBA{R: 145, G: 195, B: 170, A: 255})
-
-	btnY := bay.Min.Y + 76
-	btnW := max(0, (bay.Width()-30)/2)
-	h.drawButton(dst, Button{
-		Rect:   spatial.NewRect(bay.Min.X+10, btnY, btnW, 30),
-		Label:  linkLabel,
-		Fill:   color.RGBA{R: 26, G: 58, B: 48, A: 255},
-		Border: color.RGBA{R: 85, G: 215, B: 155, A: 255},
-	})
-	h.drawButton(dst, Button{
-		Rect:   spatial.NewRect(bay.Min.X+20+btnW, btnY, btnW, 30),
-		Label:  "SAVE NOW",
-		Fill:   color.RGBA{R: 28, G: 48, B: 68, A: 255},
-		Border: color.RGBA{R: 95, G: 185, B: 245, A: 255},
-	})
-}
-
-func (h *HUD) drawGuardedResetBay(dst *ebiten.Image, bay spatial.Rect) {
-	vector.FillRect(dst, float32(bay.Min.X), float32(bay.Min.Y), float32(bay.Width()), float32(bay.Height()), color.RGBA{R: 28, G: 20, B: 22, A: 255}, false)
-	vector.StrokeRect(dst, float32(bay.Min.X), float32(bay.Min.Y), float32(bay.Width()), float32(bay.Height()), 1.6, color.RGBA{R: 215, G: 165, B: 45, A: 255}, false)
-
-	h.drawText(dst, "BENCH WIPE // SAFETY GUARD", bay.Min.X+12, bay.Min.Y+6, fontSmall, color.RGBA{R: 255, G: 205, B: 75, A: 255})
-
-	if h.settings.SafetyGuardOpen() {
-		// Guard flipped OPEN on top hinge, exposing the live red WIPE switch underneath.
-		flap := spatial.NewRect(bay.Min.X+12, bay.Min.Y+22, bay.Width()-24, 24)
-		vector.FillRect(dst, float32(flap.Min.X), float32(flap.Min.Y), float32(flap.Width()), float32(flap.Height()), color.RGBA{R: 155, G: 28, B: 36, A: 255}, false)
-		vector.StrokeRect(dst, float32(flap.Min.X), float32(flap.Min.Y), float32(flap.Width()), float32(flap.Height()), 1.2, color.RGBA{R: 255, G: 110, B: 115, A: 255}, false)
-		h.drawText(dst, "GUARD OPEN [CLOSE]", flap.Min.X+10, flap.Min.Y+5, fontSmall, color.RGBA{R: 255, G: 235, B: 235, A: 255})
-
-		sw := spatial.NewRect(bay.Min.X+22, bay.Min.Y+54, bay.Width()-44, 52)
-		vector.FillRect(dst, float32(sw.Min.X), float32(sw.Min.Y), float32(sw.Width()), float32(sw.Height()), color.RGBA{R: 185, G: 24, B: 34, A: 255}, false)
-		vector.StrokeRect(dst, float32(sw.Min.X), float32(sw.Min.Y), float32(sw.Width()), float32(sw.Height()), 2.0, color.RGBA{R: 255, G: 210, B: 90, A: 255}, false)
-		h.drawText(dst, "!! FLIP TO WIPE BENCH !!", sw.Min.X+14, sw.Min.Y+18, fontMedium, color.RGBA{R: 255, G: 248, B: 220, A: 255})
-
-		return
-	}
-
-	// Guard CLOSED: protective red striped cover latched over the wipe switch.
-	cover := spatial.NewRect(bay.Min.X+14, bay.Min.Y+30, bay.Width()-28, 78)
-	vector.FillRect(dst, float32(cover.Min.X), float32(cover.Min.Y), float32(cover.Width()), float32(cover.Height()), color.RGBA{R: 120, G: 22, B: 30, A: 255}, false)
-	vector.StrokeRect(dst, float32(cover.Min.X), float32(cover.Min.Y), float32(cover.Width()), float32(cover.Height()), 1.8, color.RGBA{R: 235, G: 75, B: 85, A: 255}, false)
-	vector.FillRect(dst, float32(cover.Min.X+16), float32(cover.Min.Y-3), float32(cover.Width()-32), 6, color.RGBA{R: 165, G: 174, B: 184, A: 255}, false)
-
-	h.drawText(dst, "SAFETY FLAP LATCHED", cover.Min.X+16, cover.Min.Y+20, fontMedium, color.RGBA{R: 255, G: 220, B: 225, A: 255})
-	h.drawText(dst, "[ CLICK TO LIFT GUARD ]", cover.Min.X+16, cover.Min.Y+44, fontSmall, color.RGBA{R: 245, G: 175, B: 180, A: 255})
+	// Molded 3D translucent drawer finger-scoop handle centered on bottom lip.
+	pullW := 136.0
+	pullX := bay.Center().X - pullW/2
+	vector.FillRect(dst, float32(pullX), float32(bay.Max.Y-12), float32(pullW), 10, color.RGBA{R: 52, G: 82, B: 102, A: 255}, false)
+	vector.StrokeRect(dst, float32(pullX), float32(bay.Max.Y-12), float32(pullW), 10, 1.2, color.RGBA{R: 135, G: 195, B: 225, A: 255}, false)
+	vector.FillRect(dst, float32(pullX+22), float32(bay.Max.Y-9), float32(pullW-44), 4, color.RGBA{R: 18, G: 28, B: 36, A: 255}, false)
 }
