@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/hajimehoshi/ebiten/v2"
+	"github.com/weszeloos/breadbored/internal/catalog"
 	"github.com/weszeloos/breadbored/internal/client"
 	"github.com/weszeloos/breadbored/internal/client/scope"
 	"github.com/weszeloos/breadbored/internal/save"
@@ -29,6 +30,7 @@ type cliOptions struct {
 	scopeIllum   int
 	openSettings bool
 	guardOpen    bool
+	demoEpoch    int
 }
 
 const (
@@ -43,6 +45,9 @@ const (
 	autoShotWarmupSteps = 60
 	windowTitle         = "breadbored — Jump hours, quiet wires."
 	simTicksPerSec      = 10
+	demoMaxEpochBit     = 7
+	demoPartLevelBase   = 2
+	demoUARTLevel       = 3
 )
 
 func main() {
@@ -58,6 +63,7 @@ func main() {
 	flag.IntVar(&opts.scopeIllum, "scope-illum", defaultIllumStep, "initial oscilloscope ILLUM dial step (0=OFF .. 4=MAX)")
 	flag.BoolVar(&opts.openSettings, "open-settings", false, "open the 19-inch Workbench Settings Rack on startup")
 	flag.BoolVar(&opts.guardOpen, "guard-open", false, "lift the red bench-wipe safety guard when --open-settings is active")
+	flag.IntVar(&opts.demoEpoch, "demo-epoch", -1, "optional non-saving visual preview epoch bit (0..7) for screenshots")
 
 	flag.Parse()
 
@@ -86,7 +92,9 @@ func runClient(ctx context.Context, opts cliOptions) error {
 		return err
 	}
 
-	_, _ = store.Load(ctx, defaultSlotKey, sess)
+	if opts.demoEpoch < 0 {
+		_, _ = store.Load(ctx, defaultSlotKey, sess)
+	}
 
 	app, err := client.NewApp(sess)
 	if err != nil {
@@ -96,10 +104,13 @@ func runClient(ctx context.Context, opts cliOptions) error {
 
 	loadPrefs(ctx, blobs, app)
 
-	app.SetOnSave(func() {
-		_ = store.Save(ctx, defaultSlotKey, sess)
-		savePrefs(ctx, blobs, app)
-	})
+	if opts.demoEpoch < 0 {
+		app.SetOnSave(func() {
+			_ = store.Save(ctx, defaultSlotKey, sess)
+			savePrefs(ctx, blobs, app)
+		})
+	}
+
 	app.SetScreenshotDir(opts.shotDir)
 	applyStartupOverrides(app, sess, opts)
 
@@ -137,11 +148,37 @@ func applyStartupOverrides(app *client.App, sess *session.Session, opts cliOptio
 		app.HUD().Settings().SetSafetyGuardOpen(opts.guardOpen)
 	}
 
+	if opts.demoEpoch >= 0 && opts.demoEpoch <= demoMaxEpochBit {
+		applyDemoEpoch(sess, opts.demoEpoch)
+	}
+
 	if opts.shotPath != "" {
 		_, _ = sess.JumpHours(autoShotWarmup, autoShotWarmupSteps)
 
 		app.ScheduleAutoScreenshot(opts.shotPath, opts.shotFrames, true)
 	}
+}
+
+func applyDemoEpoch(sess *session.Session, bitIdx int) {
+	ep := catalog.EpochBit(1 << uint(bitIdx))
+	_ = sess.Epoch().Restore(ep, uint8(ep-1))
+	_ = sess.Rack().SetCount("xtal_osc", demoPartLevelBase)
+	_ = sess.Rack().SetCount("ldo_rail", demoPartLevelBase)
+	_ = sess.Rack().SetCount("heatsink_fin", demoPartLevelBase)
+	_ = sess.Rack().SetCount("uart_fifo", demoUARTLevel)
+
+	if ep >= catalog.Bit1MultiLayerPCB {
+		_ = sess.Rack().SetCount("ptc_polyfuse", 1)
+		_ = sess.Diagnostics().UnlockTool(catalog.ToolMultimeter)
+		_ = sess.Diagnostics().UnlockTool(catalog.ToolBenchSupply)
+	}
+
+	if ep >= catalog.Bit2BareMetalMCU {
+		_ = sess.Rack().SetCount("spi_dma_ring", demoPartLevelBase)
+		_ = sess.Diagnostics().UnlockTool(catalog.ToolSolderingStation)
+	}
+
+	sess.SetOverrideJumper(false)
 }
 
 func loadPrefs(ctx context.Context, blobs blob.Store, app *client.App) {

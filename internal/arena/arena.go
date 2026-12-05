@@ -37,6 +37,7 @@ type Arena struct {
 	dmaAngle       float64
 	dmaAngVel      float64
 	overrideJumper bool
+	lastOutcome    StepOutcome
 	waves          *spatial.Pool[Wave]
 	expired        []spatial.Handle[Wave]
 }
@@ -92,6 +93,34 @@ func (a *Arena) OverrideJumper() bool {
 // SpawnWave inserts a transient wave into the generational pool.
 func (a *Arena) SpawnWave(w Wave) spatial.Handle[Wave] {
 	return a.waves.Alloc(w)
+}
+
+// ActiveWaves returns a snapshot slice of all currently active incoming stress waves.
+func (a *Arena) ActiveWaves() []Wave {
+	count := a.waves.Len()
+	if count == 0 {
+		return nil
+	}
+
+	out := make([]Wave, 0, count)
+
+	a.waves.ForEach(func(_ spatial.Handle[Wave], w *Wave) bool {
+		out = append(out, *w)
+
+		return true
+	})
+
+	return out
+}
+
+// LastOutcome returns the interception and hit counts from the most recent Step call.
+func (a *Arena) LastOutcome() StepOutcome {
+	return a.lastOutcome
+}
+
+// OrbitRadius returns the DMA interceptor orbit radius in arena coordinates.
+func (a *Arena) OrbitRadius() float64 {
+	return a.dmaOrbitRadius
 }
 
 // DMAOrbPositions returns the current world coordinates of all orbiting DMA interceptors.
@@ -155,6 +184,7 @@ func (a *Arena) Step(dt float64) StepOutcome {
 	}
 
 	outcome.ActiveWaves = a.waves.Len()
+	a.lastOutcome = outcome
 
 	return outcome
 }

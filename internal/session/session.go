@@ -3,6 +3,7 @@
 package session
 
 import (
+	"math"
 	"time"
 
 	"github.com/weszeloos/breadbored/internal/arena"
@@ -20,6 +21,7 @@ import (
 	"github.com/weszeloos/sprocketry/pkg/event"
 	"github.com/weszeloos/sprocketry/pkg/loop"
 	"github.com/weszeloos/sprocketry/pkg/rng"
+	"github.com/weszeloos/sprocketry/pkg/spatial"
 )
 
 // EventKind categorizes domain events emitted by a Session.
@@ -96,6 +98,20 @@ const (
 	defaultSeed         = 0xB8EAD001
 	defaultEventBufCap  = 64
 	defaultWindowPoints = 128
+	maxExtraDMAOrbs     = 5
+	uartLevelsPerOrb    = 2
+	maxActiveArenaWaves = 10
+	baseWaveSpawnPerSec = 1.45
+	ovrWaveSpawnBoost   = 1.15
+	hotWaveSpawnBoost   = 0.65
+	hotWaveTempC        = 70.0
+	arenaSpawnRadius    = 175.0
+	arenaWaveBaseSpeed  = 52.0
+	arenaWaveSpeedSpan  = 24.0
+	arenaWaveRadius     = 8.0
+	arenaWaveDamage     = 1.0
+	waveKindCount       = 3
+	twoPi               = 2.0 * math.Pi
 )
 
 // New constructs a validated headless breadbored Session.
@@ -446,9 +462,43 @@ func (s *Session) stepOnce(dt time.Duration, tick uint64) error {
 	}
 
 	s.bench.Record(eq)
+	s.spawnArenaWaves(eq, dt)
 	s.arena.Step(dt.Seconds())
 
 	return pipeline.Advance(&s.ledger, spec, eq, dt)
+}
+
+func (s *Session) spawnArenaWaves(eq physics.Equilibrium, dt time.Duration) {
+	if s.arena.LastOutcome().ActiveWaves >= maxActiveArenaWaves {
+		return
+	}
+
+	rate := baseWaveSpawnPerSec
+	if s.arena.OverrideJumper() {
+		rate += ovrWaveSpawnBoost
+	}
+
+	if eq.TempCelsius >= hotWaveTempC || eq.OperatingState != physics.StateNominal {
+		rate += hotWaveSpawnBoost
+	}
+
+	prob := min(1.0, rate*dt.Seconds())
+	if !s.rand.Chance(prob) {
+		return
+	}
+
+	ang := s.rand.Float64() * twoPi
+	sin, cos := math.Sincos(ang)
+	speed := arenaWaveBaseSpeed + s.rand.Float64()*arenaWaveSpeedSpan
+	kind := arena.WaveKind(s.rand.Uint32() % waveKindCount)
+
+	s.arena.SpawnWave(arena.Wave{
+		Kind:   kind,
+		Pos:    spatial.Vec2{X: cos * arenaSpawnRadius, Y: sin * arenaSpawnRadius},
+		Vel:    spatial.Vec2{X: -cos * speed, Y: -sin * speed},
+		Radius: arenaWaveRadius,
+		Damage: arenaWaveDamage,
+	})
 }
 
 func (s *Session) recomputeEquilibrium() error {
@@ -458,6 +508,9 @@ func (s *Session) recomputeEquilibrium() error {
 	}
 
 	s.lastEq = physics.Solve(s.reg.Active(), spec)
+
+	extraOrbsU := min(uint64(maxExtraDMAOrbs), s.rack.Count("spi_dma_ring")+s.rack.Count("uart_fifo")/uartLevelsPerOrb)
+	s.arena.SetDMAOrbs(1 + int(extraOrbsU)) //nolint:gosec // Clamped to maxExtraDMAOrbs (5) above.
 
 	return nil
 }

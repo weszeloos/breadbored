@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/weszeloos/breadbored/internal/arena"
 	"github.com/weszeloos/breadbored/internal/client/render"
 	"github.com/weszeloos/breadbored/internal/physics"
 	"github.com/weszeloos/breadbored/internal/session"
@@ -45,6 +46,7 @@ func TestViewportLifecycle(t *testing.T) {
 
 	vp.Resize(1024, 768)
 	vp.SpawnCreditPopup("+1.20 kCRD")
+	vp.RecordArenaOutcome(arena.StepOutcome{Intercepted: 1, CoreHits: 1})
 	vp.Update(0.016, physics.Equilibrium{TempCelsius: 110, OperatingState: physics.StateMagicSmoke})
 	assert.Positive(t, vp.Camera().Trauma())
 

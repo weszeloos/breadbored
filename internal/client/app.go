@@ -139,8 +139,13 @@ func (a *App) StepFrame(dt time.Duration, poll func(input.Binding) bool) error {
 
 	a.handleActions()
 
-	if _, err := a.sess.Step(dt); err != nil {
+	stepRes, err := a.sess.Step(dt)
+	if err != nil {
 		return err
+	}
+
+	if stepRes.Steps > 0 {
+		a.vp.RecordArenaOutcome(a.sess.Arena().LastOutcome())
 	}
 
 	a.audio.Update(dt)

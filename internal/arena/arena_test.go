@@ -26,10 +26,14 @@ func TestArenaInterceptionAndCoreHit(t *testing.T) {
 		Vel:    spatial.Vec2{X: -20, Y: 0},
 		Radius: 4,
 	})
+	assert.Len(t, a.ActiveWaves(), 1)
+	assert.Positive(t, a.OrbitRadius())
 
 	out := a.Step(0.5)
 	assert.Equal(t, 1, out.CoreHits)
 	assert.Equal(t, 0, out.ActiveWaves)
+	assert.Equal(t, out, a.LastOutcome())
+	assert.Empty(t, a.ActiveWaves())
 
 	// Spawn wave overlapping DMA orb radius with 4 orbs.
 	a.SetDMAOrbs(4)
