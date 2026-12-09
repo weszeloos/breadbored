@@ -48,8 +48,15 @@ func TestStressFourArchetypeBots(t *testing.T) {
 
 		partCycle := []string{"ldo_rail", "heatsink_fin", "uart_fifo", "xtal_osc", "ptc_polyfuse", "spi_dma_ring"}
 		bot := playtest.NewPolicyFunc("BalancedEngineer", func(tick uint64, s *session.Session) (botAction, bool) {
-			if st, err := s.Epoch().CheckCertification(s.Ledger(), s.Equilibrium(), s.Diagnostics().UnlockedMask()); err == nil && st.ReadyToCertify {
+			if st, err := s.CheckCertification(); err == nil && st.ReadyToCertify {
 				return botAction{kind: "certify"}, true
+			}
+
+			// Perform one voluntary respin after Bit 1 certification to compound RespinMomentum.
+			if s.Epoch().Active() >= catalog.Bit1MultiLayerPCB &&
+				s.Ledger().RespinCount == 0 &&
+				s.RespinPreview().SchematicsGain > 0 {
+				return botAction{kind: "respin"}, true
 			}
 
 			for _, tool := range s.Catalog().AllTools() {
@@ -78,6 +85,9 @@ func TestStressFourArchetypeBots(t *testing.T) {
 		})
 		require.NoError(t, err)
 		assert.GreaterOrEqual(t, rep.FinalState.Epoch().Active(), catalog.Bit1MultiLayerPCB)
+		assert.Positive(t, rep.FinalState.Ledger().RespinCount)
+		assert.Greater(t, rep.FinalState.Ledger().EffectiveMomentum(), 1.0)
+		assert.True(t, rep.FinalState.Epoch().Grade(catalog.Bit0Breadboard).Passed())
 	})
 
 	t.Run("RecklessOverclocker", func(t *testing.T) {
@@ -183,8 +193,10 @@ func applyBotStep(_ context.Context, dt time.Duration, _ uint64, s **session.Ses
 			_ = sess.UnlockTool(act.tool)
 		case "certify":
 			_, _ = sess.CertifyEpoch()
+		case "respin":
+			_ = sess.RespinBoard()
 		case "toggle_override":
-			sess.SetOverrideJumper(!sess.Arena().OverrideJumper())
+			sess.SetOverrideJumper(!sess.OverrideJumper())
 		}
 	}
 

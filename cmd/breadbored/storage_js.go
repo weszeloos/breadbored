@@ -22,6 +22,10 @@ func defaultBlobStore() blob.Store {
 	return &localStorageStore{prefix: "breadbored:"}
 }
 
+func defaultJobPackCache() blob.Store {
+	return &localStorageStore{prefix: "breadbored:cache:"}
+}
+
 func (s *localStorageStore) Put(
 	_ context.Context,
 	key string,

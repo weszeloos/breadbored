@@ -3,7 +3,6 @@ package ui
 import (
 	"fmt"
 	"image/color"
-	"time"
 
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/text/v2"
@@ -27,27 +26,64 @@ func (h *HUD) Draw(dst *ebiten.Image, sess *session.Session, lay Layout) {
 	}
 
 	h.drawTopBar(dst, sess, lay)
-	h.drawDrawerFrame(dst, lay.DrawerRect)
+
+	if !lay.Portrait || h.activeTab != TabScope {
+		h.drawDrawerFrame(dst, lay.DrawerRect)
+	}
 
 	for _, btn := range h.Buttons(sess, lay) {
 		h.drawButton(dst, btn)
 	}
 
-	contentY := lay.DrawerRect.Min.Y + tabBarHeight + panelPadding*2
-	contentX := lay.DrawerRect.Min.X + panelPadding
-
-	switch h.activeTab {
-	case TabCertify:
-		h.drawCertifyChecklist(dst, sess, contentX, contentY)
-	case TabBookshelf:
-		h.drawBookshelfList(dst, sess, contentX, contentY)
-	case TabWorkshop, TabTools:
-		// Rendered via interactive Buttons above.
-	}
+	h.drawDrawerBody(dst, sess, lay)
 
 	w := lay.TopBar.Width()
-	totalH := max(lay.DrawerRect.Max.Y, lay.ScopeRect.Max.Y) + panelPadding
+	totalH := max(lay.BottomBar.Max.Y, max(lay.DrawerRect.Max.Y, lay.ScopeRect.Max.Y)) + portraitPad
 	h.DrawSettingsOverlay(dst, w, totalH)
+}
+
+func (h *HUD) drawDrawerBody(dst *ebiten.Image, sess *session.Session, lay Layout) {
+	if lay.Portrait && h.activeTab == TabScope {
+		return
+	}
+
+	pad := panelPadding
+
+	contentY := lay.DrawerRect.Min.Y + tabBarHeight + panelPadding*2
+	if lay.Portrait {
+		pad = portraitPad
+		contentY = lay.DrawerRect.Min.Y + portraitPad
+	}
+
+	contentX := lay.DrawerRect.Min.X + pad
+	contentW := max(0, lay.DrawerRect.Width()-pad*2)
+
+	switch h.activeTab {
+	case TabWorkshop:
+		h.drawWorkshopBody(dst, sess, lay, contentX, contentY, contentW)
+	case TabJobs:
+		h.drawJobsPanel(dst, sess, contentX, contentY, contentW)
+	case TabCertify:
+		h.drawCertifyPanel(dst, sess, lay, contentX, contentY, contentW)
+	case TabBookshelf:
+		h.drawBookshelfList(dst, sess, contentX, contentY)
+	case TabTools, TabScope:
+		// Rendered via interactive Buttons or Scope widget.
+	}
+}
+
+func (h *HUD) drawWorkshopBody(dst *ebiten.Image, sess *session.Session, lay Layout, x, y, w float64) {
+	if lay.Portrait && h.logisticsOpen {
+		h.drawPortraitLogisticsExpanded(dst, sess, lay.DrawerRect)
+
+		return
+	}
+
+	h.drawBoardSpaceBar(dst, sess, x, y, w)
+
+	if !lay.Portrait {
+		h.drawLogisticsDock(dst, sess, lay.DrawerRect)
+	}
 }
 
 func (h *HUD) drawTopBar(dst *ebiten.Image, sess *session.Session, lay Layout) {
@@ -76,8 +112,15 @@ func (h *HUD) drawTopBar(dst *ebiten.Image, sess *session.Session, lay Layout) {
 	)
 
 	if lay.Portrait {
-		h.drawText(dst, title, r.Min.X+panelPadding, r.Min.Y+8, fontHeader, color.RGBA{R: 238, G: 242, B: 248, A: 255})
-		h.drawText(dst, telemetry, r.Min.X+panelPadding, r.Min.Y+30, fontSmall, color.RGBA{R: 145, G: 205, B: 195, A: 255})
+		compact := fmt.Sprintf(
+			"[%s] %s | %.1fW %.0fC %.0fdB",
+			sess.Epoch().Active().SilkscreenLabel(),
+			ledger.Credits.FormatSI(1),
+			eq.PowerDrawWatts,
+			eq.TempCelsius,
+			eq.SignalSNRDecibels,
+		)
+		h.drawText(dst, compact, r.Min.X+portraitPad, r.Min.Y+10, fontSmall, color.RGBA{R: 235, G: 242, B: 248, A: 255})
 
 		return
 	}
@@ -101,50 +144,28 @@ func (h *HUD) drawButton(dst *ebiten.Image, btn Button) {
 	textCol := color.RGBA{R: 236, G: 242, B: 248, A: 255}
 	subCol := color.RGBA{R: 155, G: 225, B: 195, A: 255}
 
+	pad := 8.0
+	labelSize := fontMedium
+	subSize := fontSmall
+
+	if r.Width() < 64 {
+		pad = 5.0
+		labelSize = 11.0
+		subSize = 10.0
+	} else if r.Width() < 96 {
+		pad = 6.0
+		labelSize = 11.5
+		subSize = 10.5
+	}
+
 	if btn.Subtext == "" {
-		h.drawText(dst, btn.Label, r.Min.X+10, r.Min.Y+(r.Height()-fontMedium)/2-1, fontMedium, textCol)
+		h.drawText(dst, btn.Label, r.Min.X+pad, r.Min.Y+(r.Height()-labelSize)/2-1, labelSize, textCol)
 
 		return
 	}
 
-	h.drawText(dst, btn.Label, r.Min.X+10, r.Min.Y+5, fontMedium, textCol)
-	h.drawText(dst, btn.Subtext, r.Min.X+10, r.Min.Y+22, fontSmall, subCol)
-}
-
-func (h *HUD) drawCertifyChecklist(dst *ebiten.Image, sess *session.Session, x, y float64) {
-	st, err := sess.Epoch().CheckCertification(
-		sess.Ledger(),
-		sess.Equilibrium(),
-		sess.Diagnostics().UnlockedMask(),
-	)
-	if err != nil {
-		return
-	}
-
-	rows := []struct {
-		label string
-		ok    bool
-	}{
-		{label: fmt.Sprintf("Register %s (Mask 0x%02X)", st.Epoch.SilkscreenLabel(), sess.Epoch().CompletedMask()), ok: true},
-		{label: "Nominal Operating State", ok: st.NominalOK},
-		{label: fmt.Sprintf("Uptime Streak (%s)", sess.Ledger().UptimeStreak.Round(time.Second)), ok: st.UptimeOK},
-		{label: "Credits Reserve", ok: st.CreditsOK},
-		{label: "Throughput Bottleneck Gate", ok: st.ThroughputOK},
-		{label: "Signal SNR Gate", ok: st.SNROK},
-		{label: "Required Bench Tools", ok: st.ToolsOK},
-	}
-
-	for i, row := range rows {
-		col := color.RGBA{R: 215, G: 110, B: 115, A: 255}
-		prefix := "[ ] "
-
-		if row.ok {
-			col = color.RGBA{R: 85, G: 230, B: 155, A: 255}
-			prefix = "[x] "
-		}
-
-		h.drawText(dst, prefix+row.label, x, y+float64(i)*lineStep, fontMedium, col)
-	}
+	h.drawText(dst, btn.Label, r.Min.X+pad, r.Min.Y+5, labelSize, textCol)
+	h.drawText(dst, btn.Subtext, r.Min.X+pad, r.Min.Y+23, subSize, subCol)
 }
 
 func (h *HUD) drawBookshelfList(dst *ebiten.Image, sess *session.Session, x, y float64) {

@@ -5,6 +5,9 @@ go 1.26.6
 require (
 	github.com/hajimehoshi/ebiten/v2 v2.10.6
 	github.com/stretchr/testify v1.10.0
+	github.com/weszeloos/crestodian/pkg/api v0.0.0-00010101000000-000000000000
+	github.com/weszeloos/doppelbanger v0.0.0-00010101000000-000000000000
+	github.com/weszeloos/platato/contract v0.0.0-00010101000000-000000000000
 	github.com/weszeloos/spork v0.0.0-00010101000000-000000000000
 	github.com/weszeloos/sprocketry v0.0.0-00010101000000-000000000000
 	github.com/weszeloos/sprocketry/pkg/ebitkit v0.0.0-00010101000000-000000000000
@@ -25,6 +28,7 @@ require (
 	github.com/pmezard/go-difflib v1.0.1-0.20181226105442-5d4384ee4fb2 // indirect
 	github.com/rs/zerolog v1.35.1 // indirect
 	github.com/srwiley/rasterx v0.0.0-20220730225603-2ab79fcdd4ef // indirect
+	github.com/stretchr/objx v0.5.2 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
@@ -32,6 +36,10 @@ require (
 )
 
 replace (
+	github.com/weszeloos/crestodian/pkg/api => ../crestodian/pkg/api
+	github.com/weszeloos/doppelbanger => ../doppelbanger
+	github.com/weszeloos/platato => ../platato
+	github.com/weszeloos/platato/contract => ../platato/contract
 	github.com/weszeloos/spork => ../spork
 	github.com/weszeloos/sprocketry => ../sprocketry
 	github.com/weszeloos/sprocketry/pkg/ebitkit => ../sprocketry/pkg/ebitkit

@@ -23,6 +23,7 @@ type CircuitSpec struct {
 	HasPolyfuse           bool
 	HasPID                bool
 	OverrideJumper        bool
+	RailDisabled          bool
 }
 
 // Equilibrium captures the instantaneous balanced physical flows on a workbench.
@@ -48,6 +49,10 @@ const (
 	StateThermalThrottle
 	// StateBrownout indicates supply voltage sag stalling execution.
 	StateBrownout
+	// StatePartBlown indicates a popped component halting the rail until reworked.
+	StatePartBlown
+	// StateBoardBricked indicates catastrophic thermal runaway requiring a full Board Respin.
+	StateBoardBricked
 
 	mhzDivisor              = 1_000_000.0
 	cmosPowerKappa          = 0.0012
@@ -87,6 +92,10 @@ func (s OperatingState) String() string {
 		return "ThermalThrottle"
 	case StateBrownout:
 		return "Brownout"
+	case StatePartBlown:
+		return "PartBlown"
+	case StateBoardBricked:
+		return "BoardBricked"
 	default:
 		return "Unknown"
 	}
@@ -109,6 +118,19 @@ func StarterSpec() CircuitSpec {
 
 // Solve computes instantaneous electrical, thermal, SNR, and OperatingState equilibrium.
 func Solve(epoch catalog.EpochBit, spec CircuitSpec) Equilibrium {
+	if spec.RailDisabled {
+		return Equilibrium{
+			PowerDrawWatts:      0,
+			SupplyWatts:         spec.SupplyWatts,
+			TempCelsius:         spec.AmbientCelsius,
+			SignalSNRDecibels:   spec.BaseSNRDecibels,
+			SignalIntegrity:     clamp01(spec.BaseSNRDecibels / maxSNRReferenceDB),
+			EffectiveClockHz:    0,
+			EffectiveThroughput: 0,
+			OperatingState:      StateBrownout,
+		}
+	}
+
 	requestedClock := spec.ClockHertz
 	if spec.OverrideJumper {
 		requestedClock *= overrideClockBoost

@@ -6,6 +6,11 @@ import (
 	"github.com/weszeloos/spork/pkg/unit"
 )
 
+const (
+	unitLabelRows = "rows"
+	unitLabelPCB  = "mm²"
+)
+
 func defaultEpochs() []EpochSpec {
 	return []EpochSpec{
 		{
@@ -17,6 +22,8 @@ func defaultEpochs() []EpochSpec {
 			MinCredits:     unit.FromInt(250),
 			MinThroughput:  40_000,
 			MinSNRDecibels: 28.0,
+			BoardCapacity:  24,
+			BoardUnitLabel: unitLabelRows,
 		},
 		{
 			Bit:            Bit1MultiLayerPCB,
@@ -28,6 +35,8 @@ func defaultEpochs() []EpochSpec {
 			MinThroughput:  120_000,
 			MinSNRDecibels: 32.0,
 			RequiredTools:  ToolMultimeter,
+			BoardCapacity:  48,
+			BoardUnitLabel: unitLabelPCB,
 		},
 		{
 			Bit:            Bit2BareMetalMCU,
@@ -39,6 +48,8 @@ func defaultEpochs() []EpochSpec {
 			MinThroughput:  400_000,
 			MinSNRDecibels: 34.0,
 			RequiredTools:  ToolBenchSupply,
+			BoardCapacity:  72,
+			BoardUnitLabel: unitLabelPCB,
 		},
 		{
 			Bit:            Bit3EmbeddedRTOS,
@@ -50,6 +61,8 @@ func defaultEpochs() []EpochSpec {
 			MinThroughput:  1_200_000,
 			MinSNRDecibels: 35.0,
 			RequiredTools:  ToolOscilloscope,
+			BoardCapacity:  104,
+			BoardUnitLabel: unitLabelPCB,
 		},
 		{
 			Bit:            Bit4EdgeRF,
@@ -61,6 +74,8 @@ func defaultEpochs() []EpochSpec {
 			MinThroughput:  3_000_000,
 			MinSNRDecibels: 36.0,
 			RequiredTools:  ToolLogicAnalyzer,
+			BoardCapacity:  144,
+			BoardUnitLabel: unitLabelPCB,
 		},
 		{
 			Bit:            Bit5TelemetryBroker,
@@ -71,6 +86,8 @@ func defaultEpochs() []EpochSpec {
 			MinCredits:     unit.FromInt(1_500_000),
 			MinThroughput:  8_000_000,
 			MinSNRDecibels: 37.0,
+			BoardCapacity:  192,
+			BoardUnitLabel: unitLabelPCB,
 		},
 		{
 			Bit:            Bit6AutomatedFab,
@@ -82,6 +99,8 @@ func defaultEpochs() []EpochSpec {
 			MinThroughput:  20_000_000,
 			MinSNRDecibels: 38.0,
 			RequiredTools:  ToolEMCProbe,
+			BoardCapacity:  256,
+			BoardUnitLabel: unitLabelPCB,
 		},
 		{
 			Bit:            Bit7CustomASIC,
@@ -92,6 +111,8 @@ func defaultEpochs() []EpochSpec {
 			MinCredits:     unit.FromInt(50_000_000),
 			MinThroughput:  50_000_000,
 			MinSNRDecibels: 39.0,
+			BoardCapacity:  360,
+			BoardUnitLabel: unitLabelPCB,
 		},
 	}
 }
@@ -107,6 +128,11 @@ func defaultParts() []PartSpec {
 			CostGrowth:    1.15,
 			ClockHzDelta:  500_000,
 			SampleHzDelta: 25_000,
+			AssemblyTime:  2 * time.Second,
+			LeadTime:      8 * time.Second,
+			ReelQuantity:  5,
+			ReelDiscount:  0.20,
+			Footprint:     2,
 		},
 		{
 			ID:               "ldo_rail",
@@ -117,6 +143,11 @@ func defaultParts() []PartSpec {
 			CostGrowth:       1.16,
 			SupplyWattsDelta: 0.35,
 			SNRDelta:         0.5,
+			AssemblyTime:     2 * time.Second,
+			LeadTime:         10 * time.Second,
+			ReelQuantity:     5,
+			ReelDiscount:     0.20,
+			Footprint:        3,
 		},
 		{
 			ID:           "heatsink_fin",
@@ -126,6 +157,11 @@ func defaultParts() []PartSpec {
 			BaseCost:     unit.FromInt(25),
 			CostGrowth:   1.16,
 			CoolingDelta: 0.02,
+			AssemblyTime: 3 * time.Second,
+			LeadTime:     12 * time.Second,
+			ReelQuantity: 5,
+			ReelDiscount: 0.20,
+			Footprint:    4,
 		},
 		{
 			ID:            "uart_fifo",
@@ -136,6 +172,11 @@ func defaultParts() []PartSpec {
 			CostGrowth:    1.15,
 			SampleHzDelta: 40_000,
 			BusBytesDelta: 80_000,
+			AssemblyTime:  2 * time.Second,
+			LeadTime:      9 * time.Second,
+			ReelQuantity:  5,
+			ReelDiscount:  0.20,
+			Footprint:     2,
 		},
 		{
 			ID:               "ptc_polyfuse",
@@ -147,6 +188,11 @@ func defaultParts() []PartSpec {
 			SupplyWattsDelta: 1.0,
 			SNRDelta:         1.5,
 			GrantsPolyfuse:   true,
+			AssemblyTime:     4 * time.Second,
+			LeadTime:         15 * time.Second,
+			ReelQuantity:     5,
+			ReelDiscount:     0.20,
+			Footprint:        2,
 		},
 		{
 			ID:            "spi_dma_ring",
@@ -158,6 +204,11 @@ func defaultParts() []PartSpec {
 			ClockHzDelta:  2_500_000,
 			SampleHzDelta: 300_000,
 			BusBytesDelta: 500_000,
+			AssemblyTime:  5 * time.Second,
+			LeadTime:      20 * time.Second,
+			ReelQuantity:  5,
+			ReelDiscount:  0.22,
+			Footprint:     4,
 		},
 		{
 			ID:           "pid_dvfs_loop",
@@ -169,6 +220,11 @@ func defaultParts() []PartSpec {
 			CoolingDelta: 0.12,
 			SNRDelta:     2.0,
 			GrantsPID:    true,
+			AssemblyTime: 6 * time.Second,
+			LeadTime:     25 * time.Second,
+			ReelQuantity: 5,
+			ReelDiscount: 0.22,
+			Footprint:    3,
 		},
 		{
 			ID:               "rf_burst_transceiver",
@@ -181,6 +237,11 @@ func defaultParts() []PartSpec {
 			SupplyWattsDelta: 4.0,
 			SampleHzDelta:    2_000_000,
 			BusBytesDelta:    3_000_000,
+			AssemblyTime:     8 * time.Second,
+			LeadTime:         35 * time.Second,
+			ReelQuantity:     4,
+			ReelDiscount:     0.25,
+			Footprint:        6,
 		},
 		{
 			ID:               "asic_tile_cluster",
@@ -195,6 +256,11 @@ func defaultParts() []PartSpec {
 			SampleHzDelta:    15_000_000,
 			BusBytesDelta:    20_000_000,
 			SNRDelta:         2.5,
+			AssemblyTime:     12 * time.Second,
+			LeadTime:         45 * time.Second,
+			ReelQuantity:     4,
+			ReelDiscount:     0.25,
+			Footprint:        8,
 		},
 	}
 }

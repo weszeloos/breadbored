@@ -11,29 +11,61 @@ import (
 	"github.com/weszeloos/spork/pkg/unit"
 )
 
-// Ledger holds the accumulated idle stockpiles, CRD balance, and uptime streaks.
+// Ledger holds the accumulated idle stockpiles, CRD balance, uptime streaks,
+// and circular Board Respin momentum multipliers.
 type Ledger struct {
-	Samples         unit.Quantity
-	ComputeOps      unit.Quantity
-	ValidatedFrames unit.Quantity
-	RnDInsights     unit.Quantity
-	Credits         currency.Balance
-	UptimeStreak    time.Duration
-	MagicSmokeCount uint64
+	Samples          unit.Quantity
+	ComputeOps       unit.Quantity
+	ValidatedFrames  unit.Quantity
+	RnDInsights      unit.Quantity
+	Credits          currency.Balance
+	UptimeStreak     time.Duration
+	MagicSmokeCount  uint64
+	RespinCount      uint64
+	ProvenSchematics uint64
+	RespinMomentum   float64
+	GradeMultiplier  float64
 }
 
 const (
-	framesPerCredit = 2_000.0
-	slaLogBase      = 10.0
-	slaTierFactor   = 0.25
-	unity           = 1.0
+	framesPerCredit      = 2_000.0
+	slaLogBase           = 10.0
+	slaTierFactor        = 0.25
+	momentumPerSchematic = 0.12
+	unity                = 1.0
 )
 
-// NewLedger returns a zero-initialized Ledger.
+// NewLedger returns a zero-initialized Ledger with baseline 1.0x multipliers.
 func NewLedger() Ledger {
 	return Ledger{
-		Credits: currency.Zero(),
+		Credits:         currency.Zero(),
+		RespinMomentum:  unity,
+		GradeMultiplier: unity,
 	}
+}
+
+// MomentumForSchematics returns the persistent earnings & efficiency multiplier
+// granted by provenSchematics minted across Board Respins.
+func MomentumForSchematics(provenSchematics uint64) float64 {
+	return unity + float64(provenSchematics)*momentumPerSchematic
+}
+
+// EffectiveMomentum returns the normalized RespinMomentum (>= 1.0).
+func (l Ledger) EffectiveMomentum() float64 {
+	if l.RespinMomentum < unity {
+		return unity
+	}
+
+	return l.RespinMomentum
+}
+
+// EffectiveGradeMultiplier returns the normalized certified-grade carryover multiplier (>= 1.0).
+func (l Ledger) EffectiveGradeMultiplier() float64 {
+	if l.GradeMultiplier < unity {
+		return unity
+	}
+
+	return l.GradeMultiplier
 }
 
 // Advance applies one simulation step dt using the solved Equilibrium, updating
@@ -58,7 +90,10 @@ func Advance(ledger *Ledger, spec physics.CircuitSpec, eq physics.Equilibrium, d
 		return nil
 	}
 
-	if eq.OperatingState == physics.StatePolyfuseClamped || eq.OperatingState == physics.StateBrownout {
+	if eq.OperatingState == physics.StatePolyfuseClamped ||
+		eq.OperatingState == physics.StateBrownout ||
+		eq.OperatingState == physics.StatePartBlown ||
+		eq.OperatingState == physics.StateBoardBricked {
 		ledger.UptimeStreak = 0
 
 		return nil
@@ -98,7 +133,10 @@ func accrueProduction(ledger *Ledger, spec physics.CircuitSpec, eq physics.Equil
 		return err
 	}
 
-	earnedFloat := (framesCount / framesPerCredit) * SLABonusMultiplier(ledger.UptimeStreak)
+	earnedFloat := (framesCount / framesPerCredit) *
+		SLABonusMultiplier(ledger.UptimeStreak) *
+		ledger.EffectiveMomentum() *
+		ledger.EffectiveGradeMultiplier()
 	if earnedFloat <= 0 {
 		return nil
 	}

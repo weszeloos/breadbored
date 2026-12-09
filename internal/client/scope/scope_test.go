@@ -28,13 +28,15 @@ func TestScopeCenterCRTControlsAndState(t *testing.T) {
 
 	bounds := spatial.NewRect(10, 480, 860, 224)
 	ctrls := w.Controls(bounds)
-	// Left panel: 4 channels + AC/DC + GAIN = 6; Right panel: TIME/DIV + HOLD + ILLUM + MAX + DISP + PERS = 6.
-	require.Len(t, ctrls, 12)
+	// Left panel: 4 channels + AC/DC + GAIN = 6; Right panel: TIME/DIV + HOLD + ILLUM + MAX + DISP + CAPT + PERS = 7.
+	require.Len(t, ctrls, 13)
 
 	for _, c := range ctrls {
 		hit := w.HitTest(c.Rect.Center(), bounds)
 		assert.Equal(t, c.Hit, hit)
-		assert.True(t, w.ApplyControl(hit))
+		if hit.Kind != scope.ControlCapture {
+			assert.True(t, w.ApplyControl(hit))
+		}
 	}
 
 	assert.Equal(t, "AC", w.CouplingLabel())
@@ -63,4 +65,23 @@ func TestScopeCenterCRTControlsAndState(t *testing.T) {
 	require.NoError(t, err)
 	bench.Record(eq)
 	w.Draw(nil, bench, bounds)
+
+	// Portrait full-deck scope controls (374x399) must fit strictly inside bounds with zero overlap.
+	portBounds := spatial.NewRect(8, 381, 374, 399)
+	portCtrls := w.Controls(portBounds)
+	require.Len(t, portCtrls, 13)
+
+	for i, a := range portCtrls {
+		assert.GreaterOrEqual(t, a.Rect.Min.X, portBounds.Min.X)
+		assert.GreaterOrEqual(t, a.Rect.Min.Y, portBounds.Min.Y)
+		assert.LessOrEqual(t, a.Rect.Max.X, portBounds.Max.X)
+		assert.LessOrEqual(t, a.Rect.Max.Y, portBounds.Max.Y)
+
+		for j := i + 1; j < len(portCtrls); j++ {
+			b := portCtrls[j]
+			overlapX := a.Rect.Min.X < b.Rect.Max.X && b.Rect.Min.X < a.Rect.Max.X
+			overlapY := a.Rect.Min.Y < b.Rect.Max.Y && b.Rect.Min.Y < a.Rect.Max.Y
+			assert.False(t, overlapX && overlapY, "portrait scope controls %d and %d overlap", i, j)
+		}
+	}
 }

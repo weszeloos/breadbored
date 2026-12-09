@@ -17,16 +17,30 @@ type TelemetrySummary struct {
 	Throughput ring.Stats
 }
 
-// Bench holds unlocked diagnostic instruments and bounded sliding telemetry windows.
+// Anomaly represents a live transient glitch on the OSC-457b waveform that can be captured for R&D.
+type Anomaly struct {
+	Active       bool
+	Kind         string
+	RemainingSec float64
+	RewardRnD    int64
+	Position     float64
+}
+
+// Bench holds unlocked diagnostic instruments, sliding telemetry windows, and active scope anomalies.
 type Bench struct {
 	unlockedTools uint8
 	power         *ring.Window
 	thermal       *ring.Window
 	snr           *ring.Window
 	throughput    *ring.Window
+	anomaly       Anomaly
 }
 
-const defaultWindowCapacity = 128
+const (
+	defaultWindowCapacity = 128
+	minAnomalyPos         = 0.15
+	maxAnomalyPos         = 0.85
+)
 
 // NewBench creates a Bench with sliding telemetry windows of the given capacity.
 func NewBench(windowCapacity int) (*Bench, error) {
@@ -124,4 +138,48 @@ func (b *Bench) SNRWindow() *ring.Window {
 // ThroughputWindow returns the sliding throughput window for live plotting.
 func (b *Bench) ThroughputWindow() *ring.Window {
 	return b.throughput
+}
+
+// ActiveAnomaly returns the currently active transient scope glitch, if any.
+func (b *Bench) ActiveAnomaly() Anomaly {
+	return b.anomaly
+}
+
+// SpawnAnomaly activates a transient waveform glitch with a capture window.
+func (b *Bench) SpawnAnomaly(kind string, durationSec float64, rewardRnD int64, pos float64) {
+	if durationSec <= 0 || rewardRnD <= 0 {
+		return
+	}
+
+	b.anomaly = Anomaly{
+		Active:       true,
+		Kind:         kind,
+		RemainingSec: durationSec,
+		RewardRnD:    rewardRnD,
+		Position:     max(minAnomalyPos, min(maxAnomalyPos, pos)),
+	}
+}
+
+// TickAnomaly decrements the active anomaly capture window and expires it at zero.
+func (b *Bench) TickAnomaly(dtSec float64) {
+	if !b.anomaly.Active || dtSec <= 0 {
+		return
+	}
+
+	b.anomaly.RemainingSec -= dtSec
+	if b.anomaly.RemainingSec <= 0 {
+		b.anomaly = Anomaly{}
+	}
+}
+
+// CaptureAnomaly consumes an active transient glitch and returns it for R&D credit.
+func (b *Bench) CaptureAnomaly() (Anomaly, bool) {
+	if !b.anomaly.Active {
+		return Anomaly{}, false
+	}
+
+	caught := b.anomaly
+	b.anomaly = Anomaly{}
+
+	return caught, true
 }

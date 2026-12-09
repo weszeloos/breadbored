@@ -167,8 +167,19 @@ func (m *SettingsModal) VolumeGain() float64 {
 	return gains[clampIndex4(m.prefs.VolumeStep)]
 }
 
+const compactSettingsW = 560.0
+
 // ModalRect computes the centered 19" rack chassis bounds for canvas (width x height).
 func (m *SettingsModal) ModalRect(width, height float64) spatial.Rect {
+	if width < compactSettingsW {
+		mw := max(300.0, width-20.0)
+		mh := min(812.0, max(520.0, height-24.0))
+		mx := (width - mw) / 2
+		my := max(12.0, (height-mh)/2)
+
+		return spatial.NewRect(mx, my, mw, mh)
+	}
+
 	mw := min(modalMaxW, max(320.0, width-32.0))
 	mh := min(modalMaxH, max(460.0, height-36.0))
 	mx := (width - mw) / 2
@@ -178,6 +189,13 @@ func (m *SettingsModal) ModalRect(width, height float64) spatial.Rect {
 }
 
 func rackUnitRects(rack spatial.Rect) (spatial.Rect, spatial.Rect) {
+	if rack.Width() < compactSettingsW {
+		u1 := spatial.NewRect(rack.Min.X+4, rack.Min.Y+8, rack.Width()-8, 338)
+		u2 := spatial.NewRect(rack.Min.X+4, u1.Max.Y+16, rack.Width()-8, max(320.0, rack.Max.Y-u1.Max.Y-24))
+
+		return u1, u2
+	}
+
 	u1 := spatial.NewRect(rack.Min.X+6, rack.Min.Y+12, rack.Width()-12, 258)
 	u2 := spatial.NewRect(rack.Min.X+6, rack.Min.Y+290, rack.Width()-12, 290)
 
@@ -188,6 +206,11 @@ func rackUnitRects(rack spatial.Rect) (spatial.Rect, spatial.Rect) {
 func (m *SettingsModal) Controls(width, height float64) []SettingsControl {
 	r := m.ModalRect(width, height)
 	u1, u2 := rackUnitRects(r)
+
+	if r.Width() < compactSettingsW {
+		return m.compactControls(u1, u2)
+	}
+
 	innerX := u1.Min.X + 32
 	innerW := max(0, u1.Width()-64)
 
@@ -201,6 +224,25 @@ func (m *SettingsModal) Controls(width, height float64) []SettingsControl {
 	out = append(out, smdReelControls(innerX, u1.Min.Y+150, innerW)...)
 	out = append(out, partsBinControls(innerX, u2.Min.Y+38, innerW)...)
 	out = append(out, bottomBayControls(innerX, u2.Min.Y+160, innerW, m.safetyGuardOpen)...)
+
+	return out
+}
+
+func (m *SettingsModal) compactControls(u1, u2 spatial.Rect) []SettingsControl {
+	innerX := u1.Min.X + 12
+	innerW := max(0, u1.Width()-24)
+
+	out := make([]SettingsControl, 0, 20)
+	out = append(out, SettingsControl{
+		Rect: spatial.NewRect(u1.Max.X-76, u1.Min.Y+6, 64, 24),
+		Hit:  SettingsHit{Kind: CfgClose},
+	})
+
+	out = append(out, toggleSwitchControls(innerX, u1.Min.Y+40, innerW)...)
+	out = append(out, smdStripPockets(innerX, u1.Min.Y+130, innerW, CfgSelectScopeTheme, cfgThemeCount)...)
+	out = append(out, smdStripPockets(innerX, u1.Min.Y+230, innerW, CfgSelectVolume, cfgVolumeSteps)...)
+	out = append(out, compactPartsBinControls(innerX, u2.Min.Y+38, innerW)...)
+	out = append(out, compactBottomBayControls(innerX, u2.Min.Y+190, innerW, m.safetyGuardOpen)...)
 
 	return out
 }
@@ -261,6 +303,13 @@ func (m *SettingsModal) toggleAccountPreview() {
 
 func toggleSwitchControls(x, y, w float64) []SettingsControl {
 	gap := 14.0
+	cardH := 92.0
+
+	if w < 420 {
+		gap = 6.0
+		cardH = 82.0
+	}
+
 	cardW := max(0, (w-gap*2)/3)
 	kinds := [3]SettingsActionKind{CfgToggleMasterAudio, CfgToggleAmbientHum, CfgToggleCRTCurved}
 	out := make([]SettingsControl, 0, 3)
@@ -268,10 +317,70 @@ func toggleSwitchControls(x, y, w float64) []SettingsControl {
 	for i, kind := range kinds {
 		cx := x + float64(i)*(cardW+gap)
 		out = append(out, SettingsControl{
-			Rect: spatial.NewRect(cx, y, cardW, 92),
+			Rect: spatial.NewRect(cx, y, cardW, cardH),
 			Hit:  SettingsHit{Kind: kind},
 		})
 	}
+
+	return out
+}
+
+func compactPartsBinControls(x, y, w float64) []SettingsControl {
+	trayX := x + 8
+	trayW := max(0, w-16)
+	gap := 8.0
+	colW := max(0, (trayW-gap)/2)
+	rowH := 54.0
+	out := make([]SettingsControl, 0, cfgSkinCount)
+
+	for i := range cfgSkinCount {
+		col := i % 2
+		row := i / 2
+		bx := trayX + float64(col)*(colW+gap)
+		by := y + 24 + float64(row)*(rowH+6)
+		out = append(out, SettingsControl{
+			Rect: spatial.NewRect(bx, by, colW, rowH),
+			Hit:  SettingsHit{Kind: CfgSelectSkin, Index: i},
+		})
+	}
+
+	return out
+}
+
+func compactBottomBayControls(x, y, w float64, guardOpen bool) []SettingsControl {
+	btnY := y + 76
+	btnW := max(0, (w-96)/2)
+	out := []SettingsControl{
+		{
+			Rect: spatial.NewRect(x+80, btnY, btnW, 26),
+			Hit:  SettingsHit{Kind: CfgToggleAccountLink},
+		},
+		{
+			Rect: spatial.NewRect(x+88+btnW, btnY, btnW, 26),
+			Hit:  SettingsHit{Kind: CfgSaveNow},
+		},
+	}
+
+	guardY := y + 120
+	if guardOpen {
+		out = append(out,
+			SettingsControl{
+				Rect: spatial.NewRect(x+12, guardY+24, w-24, 22),
+				Hit:  SettingsHit{Kind: CfgToggleSafetyGuard},
+			},
+			SettingsControl{
+				Rect: spatial.NewRect(x+22, guardY+52, w-44, 48),
+				Hit:  SettingsHit{Kind: CfgExecuteReset},
+			},
+		)
+
+		return out
+	}
+
+	out = append(out, SettingsControl{
+		Rect: spatial.NewRect(x+14, guardY+28, w-28, 72),
+		Hit:  SettingsHit{Kind: CfgToggleSafetyGuard},
+	})
 
 	return out
 }

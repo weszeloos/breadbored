@@ -3,6 +3,8 @@
 package epoch
 
 import (
+	"maps"
+
 	"github.com/weszeloos/breadbored/internal/catalog"
 	"github.com/weszeloos/breadbored/internal/physics"
 	"github.com/weszeloos/breadbored/internal/pipeline"
@@ -18,14 +20,18 @@ type CertStatus struct {
 	ThroughputOK   bool
 	SNROK          bool
 	ToolsOK        bool
+	QualOK         bool
+	QualReport     physics.QualificationReport
 	ReadyToCertify bool
 }
 
-// Register tracks the active epoch bit and the 8-bit CompletedMask (0x00..0xFF).
+// Register tracks the active epoch bit, 8-bit CompletedMask (0x00..0xFF),
+// and best certified EVT/DVT Qualification Grades per epoch.
 type Register struct {
 	cat           *catalog.Catalog
 	active        catalog.EpochBit
 	completedMask uint8
+	grades        map[catalog.EpochBit]physics.QualGrade
 }
 
 // NewRegister initializes an 8-Bit Register starting at Bit 0 (Breadboard).
@@ -37,6 +43,7 @@ func NewRegister(cat *catalog.Catalog) (*Register, error) {
 	return &Register{
 		cat:    cat,
 		active: catalog.Bit0Breadboard,
+		grades: make(map[catalog.EpochBit]physics.QualGrade),
 	}, nil
 }
 
@@ -55,6 +62,30 @@ func (r *Register) AllCertified() bool {
 	return r.completedMask == catalog.AllEpochsMask
 }
 
+// Grade returns the highest certified EVT/DVT Qualification Grade recorded for bit.
+func (r *Register) Grade(bit catalog.EpochBit) physics.QualGrade {
+	return r.grades[bit]
+}
+
+// Grades returns a defensive copy of all certified epoch grades.
+func (r *Register) Grades() map[catalog.EpochBit]physics.QualGrade {
+	if len(r.grades) == 0 {
+		return nil
+	}
+
+	return maps.Clone(r.grades)
+}
+
+// CarryoverMultiplier returns the permanent earnings multiplier (1.0 + sum of best epoch grade bonuses).
+func (r *Register) CarryoverMultiplier() float64 {
+	mult := 1.0
+	for _, g := range r.grades {
+		mult += g.CarryoverBonus()
+	}
+
+	return mult
+}
+
 // Restore restores active epoch and completedMask from a save snapshot.
 func (r *Register) Restore(active catalog.EpochBit, completedMask uint8) error {
 	if _, err := r.cat.Epoch(active); err != nil {
@@ -67,11 +98,27 @@ func (r *Register) Restore(active catalog.EpochBit, completedMask uint8) error {
 	return nil
 }
 
-// CheckCertification evaluates all burn-in gates for the currently active epoch.
+// RestoreGrades replaces the stored certified epoch grades (clamping invalid values).
+func (r *Register) RestoreGrades(grades map[catalog.EpochBit]physics.QualGrade) {
+	r.grades = make(map[catalog.EpochBit]physics.QualGrade, len(grades))
+
+	for bit, g := range grades {
+		if _, err := r.cat.Epoch(bit); err != nil {
+			continue
+		}
+
+		if g.Passed() {
+			r.grades[bit] = g
+		}
+	}
+}
+
+// CheckCertification evaluates all burn-in and EVT/DVT qualification gates for the active epoch.
 func (r *Register) CheckCertification(
 	ledger pipeline.Ledger,
 	eq physics.Equilibrium,
 	unlockedTools uint8,
+	qual physics.QualificationReport,
 ) (CertStatus, error) {
 	spec, err := r.cat.Epoch(r.active)
 	if err != nil {
@@ -84,8 +131,9 @@ func (r *Register) CheckCertification(
 	throughputOK := eq.EffectiveThroughput >= spec.MinThroughput
 	snrOK := eq.SignalSNRDecibels >= spec.MinSNRDecibels
 	toolsOK := (unlockedTools & uint8(spec.RequiredTools)) == uint8(spec.RequiredTools)
+	qualOK := qual.Passed
 
-	ready := nominalOK && uptimeOK && creditsOK && throughputOK && snrOK && toolsOK
+	ready := nominalOK && uptimeOK && creditsOK && throughputOK && snrOK && toolsOK && qualOK
 
 	return CertStatus{
 		Epoch:          r.active,
@@ -95,18 +143,21 @@ func (r *Register) CheckCertification(
 		ThroughputOK:   throughputOK,
 		SNROK:          snrOK,
 		ToolsOK:        toolsOK,
+		QualOK:         qualOK,
+		QualReport:     qual,
 		ReadyToCertify: ready,
 	}, nil
 }
 
-// Certify verifies all gates for the active epoch, sets its bit in CompletedMask,
-// and advances to the next epoch (staying on Bit 7 / Rev 7a once 0xFF is reached).
+// Certify verifies all gates for the active epoch, records its best qualification grade,
+// sets its bit in CompletedMask, and advances to the next epoch (staying on Bit 7 / Rev 7a once 0xFF is reached).
 func (r *Register) Certify(
 	ledger pipeline.Ledger,
 	eq physics.Equilibrium,
 	unlockedTools uint8,
+	qual physics.QualificationReport,
 ) (catalog.EpochBit, error) {
-	st, err := r.CheckCertification(ledger, eq, unlockedTools)
+	st, err := r.CheckCertification(ledger, eq, unlockedTools, qual)
 	if err != nil {
 		return r.active, err
 	}
@@ -119,9 +170,14 @@ func (r *Register) Certify(
 		)
 	}
 
-	r.completedMask |= uint8(r.active)
+	certified := r.active
+	if qual.OverallGrade > r.grades[certified] {
+		r.grades[certified] = qual.OverallGrade
+	}
 
-	if next, ok := r.active.Next(); ok {
+	r.completedMask |= uint8(certified)
+
+	if next, ok := certified.Next(); ok {
 		r.active = next
 	}
 

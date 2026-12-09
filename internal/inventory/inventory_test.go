@@ -64,3 +64,40 @@ func TestRackCostsSpecAndSiliconLottery(t *testing.T) {
 	assert.True(t, spec.OverrideJumper)
 	assert.Greater(t, spec.ClockHertz, 1_000_000.0)
 }
+
+func TestRackPartsBinSpares(t *testing.T) {
+	t.Parallel()
+
+	rack, err := inventory.NewRack(catalog.Default())
+	require.NoError(t, err)
+
+	assert.Zero(t, rack.Spare("xtal_osc"))
+	assert.Zero(t, rack.TotalSpares())
+	assert.Empty(t, rack.Spares())
+
+	require.NoError(t, rack.AddSpare("xtal_osc", 5))
+	require.NoError(t, rack.SetSpare("ldo_rail", 2))
+	assert.Equal(t, uint64(5), rack.Spare("xtal_osc"))
+	assert.Equal(t, uint64(7), rack.TotalSpares())
+	assert.Len(t, rack.Spares(), 2)
+
+	require.NoError(t, rack.ConsumeSpare("xtal_osc", 2))
+	assert.Equal(t, uint64(3), rack.Spare("xtal_osc"))
+
+	require.NoError(t, rack.ConsumeSpare("ldo_rail", 2))
+	assert.Zero(t, rack.Spare("ldo_rail"))
+	assert.Len(t, rack.Spares(), 1)
+
+	require.Error(t, rack.ConsumeSpare("ldo_rail", 1))
+	require.Error(t, rack.ConsumeSpare("xtal_osc", 0))
+	require.Error(t, rack.ConsumeSpare("missing", 1))
+	require.Error(t, rack.AddSpare("missing", 1))
+	require.Error(t, rack.SetSpare("missing", 1))
+
+	require.NoError(t, rack.SetSpare("xtal_osc", 0))
+	assert.Zero(t, rack.TotalSpares())
+
+	require.NoError(t, rack.AddSpare("uart_fifo", 3))
+	rack.ClearSpares()
+	assert.Zero(t, rack.TotalSpares())
+}

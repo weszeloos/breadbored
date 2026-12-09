@@ -15,10 +15,11 @@ import (
 // BinGrade represents Silicon Lottery die quality rolled when socketing chips.
 type BinGrade uint8
 
-// Rack holds owned component levels, rolled bin bonuses, and cached stat pipelines.
+// Rack holds owned component levels, Parts Bin spares, rolled bin bonuses, and cached stat pipelines.
 type Rack struct {
 	cat      *catalog.Catalog
 	counts   map[string]uint64
+	spares   map[string]uint64
 	binGrade BinGrade
 	binTable *rng.WeightedTable[BinGrade]
 }
@@ -45,6 +46,7 @@ const (
 	weightGolden   = 5.0
 	bonusSelect    = 0.10
 	bonusGolden    = 0.25
+	refundFraction = 0.75
 )
 
 // String returns the human-readable Silicon Lottery bin grade name.
@@ -79,6 +81,7 @@ func NewRack(cat *catalog.Catalog) (*Rack, error) {
 	return &Rack{
 		cat:      cat,
 		counts:   make(map[string]uint64),
+		spares:   make(map[string]uint64),
 		binGrade: BinStandard,
 		binTable: tbl,
 	}, nil
@@ -123,6 +126,11 @@ func (r *Rack) AddPart(partID string, count uint64) error {
 
 // PartCost computes the closed-form cost to buy count levels of partID from its current level.
 func (r *Rack) PartCost(partID string, count uint64) (unit.Quantity, error) {
+	return r.PartCostAt(partID, r.counts[partID], count)
+}
+
+// PartCostAt computes the closed-form cost to buy count levels of partID starting at startLevel.
+func (r *Rack) PartCostAt(partID string, startLevel, count uint64) (unit.Quantity, error) {
 	spec, err := r.cat.Part(partID)
 	if err != nil {
 		return unit.Zero(), err
@@ -133,7 +141,116 @@ func (r *Rack) PartCost(partID string, count uint64) (unit.Quantity, error) {
 		return unit.Zero(), err
 	}
 
-	return g.CostForN(r.counts[partID], count)
+	return g.CostForN(startLevel, count)
+}
+
+// Spare returns the reserve Parts Bin stock count for partID.
+func (r *Rack) Spare(partID string) uint64 {
+	return r.spares[partID]
+}
+
+// Spares returns a defensive snapshot of all non-zero Parts Bin spare stocks.
+func (r *Rack) Spares() map[string]uint64 {
+	out := make(map[string]uint64, len(r.spares))
+	for k, v := range r.spares {
+		if v > 0 {
+			out[k] = v
+		}
+	}
+
+	return out
+}
+
+// TotalSpares returns the sum of all spare components currently sitting in the Parts Bin.
+func (r *Rack) TotalSpares() uint64 {
+	var total uint64
+	for _, v := range r.spares {
+		total += v
+	}
+
+	return total
+}
+
+// UsedFootprint returns the total physical board space consumed by all installed parts.
+func (r *Rack) UsedFootprint() uint64 {
+	var total uint64
+
+	for id, count := range r.counts {
+		if count == 0 {
+			continue
+		}
+
+		if spec, err := r.cat.Part(id); err == nil {
+			total += count * spec.Footprint
+		}
+	}
+
+	return total
+}
+
+// PartFootprint returns the physical board space required by one level of partID.
+func (r *Rack) PartFootprint(partID string) uint64 {
+	spec, err := r.cat.Part(partID)
+	if err != nil {
+		return 0
+	}
+
+	return spec.Footprint
+}
+
+// SetSpare directly restores a serialized Parts Bin spare count for partID.
+func (r *Rack) SetSpare(partID string, count uint64) error {
+	if _, err := r.cat.Part(partID); err != nil {
+		return err
+	}
+
+	if count == 0 {
+		delete(r.spares, partID)
+
+		return nil
+	}
+
+	r.spares[partID] = count
+
+	return nil
+}
+
+// AddSpare increments the Parts Bin reserve stock of partID by count.
+func (r *Rack) AddSpare(partID string, count uint64) error {
+	if _, err := r.cat.Part(partID); err != nil {
+		return err
+	}
+
+	r.spares[partID] += count
+
+	return nil
+}
+
+// ConsumeSpare deducts count units of partID from Parts Bin reserve stock.
+func (r *Rack) ConsumeSpare(partID string, count uint64) error {
+	if count == 0 {
+		return errors.NewAssertionError(nil, "inventory.ConsumeSpare", "count must be positive")
+	}
+
+	if _, err := r.cat.Part(partID); err != nil {
+		return err
+	}
+
+	if r.spares[partID] < count {
+		return errors.NewAssertionError(nil, "inventory.ConsumeSpare", "insufficient Parts Bin stock for "+partID)
+	}
+
+	r.spares[partID] -= count
+	if r.spares[partID] == 0 {
+		delete(r.spares, partID)
+	}
+
+	return nil
+}
+
+// ClearSpares empties all Parts Bin reserve stock (used on full bench wipe).
+func (r *Rack) ClearSpares() {
+	clear(r.spares)
 }
 
 // BuyMax computes the maximum affordable levels of partID within budget in O(1).
@@ -149,6 +266,44 @@ func (r *Rack) BuyMax(partID string, budget unit.Quantity) (uint64, unit.Quantit
 	}
 
 	return g.BuyMax(r.counts[partID], budget)
+}
+
+// RemovePart pulls count installed levels of partID off the board and returns a 75% CRD refund.
+func (r *Rack) RemovePart(partID string, count uint64) (unit.Quantity, error) {
+	if count == 0 {
+		return unit.Zero(), errors.NewAssertionError(nil, "inventory.RemovePart", "count must be positive")
+	}
+
+	spec, err := r.cat.Part(partID)
+	if err != nil {
+		return unit.Zero(), err
+	}
+
+	owned := r.counts[partID]
+	if owned < count {
+		return unit.Zero(), errors.NewAssertionError(nil, "inventory.RemovePart", "not enough installed levels to remove")
+	}
+
+	g, err := curve.NewGeometric(spec.BaseCost, spec.CostGrowth)
+	if err != nil {
+		return unit.Zero(), err
+	}
+
+	newCount := owned - count
+
+	paid, err := g.CostForN(newCount, count)
+	if err != nil {
+		return unit.Zero(), err
+	}
+
+	refund, err := paid.Scale(refundFraction)
+	if err != nil {
+		return unit.Zero(), err
+	}
+
+	r.counts[partID] = newCount
+
+	return refund, nil
 }
 
 // RollBin rolls a new Silicon Lottery bin grade using src and keeps the higher grade.

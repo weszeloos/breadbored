@@ -123,6 +123,8 @@ const (
 	ControlMaximize
 	// ControlTheme cycles the oscilloscope display theme (CRT -> P31 -> DSO).
 	ControlTheme
+	// ControlCapture triggers live transient anomaly capture for R&D Insights.
+	ControlCapture
 )
 
 const (
@@ -263,7 +265,9 @@ func (w *Widget) Update(dt float64, eq physics.Equilibrium) {
 		baseNoise += 0.35
 	}
 
-	if eq.OperatingState == physics.StateMagicSmoke {
+	if eq.OperatingState == physics.StateMagicSmoke ||
+		eq.OperatingState == physics.StatePartBlown ||
+		eq.OperatingState == physics.StateBoardBricked {
 		baseNoise += 0.9
 	}
 
@@ -522,7 +526,18 @@ func splitPanels(bounds spatial.Rect) panelRegions {
 	crtMaxH := max(0, bounds.Height()-panelPadding*2)
 	minThreePanelW := minSidePanelWidth*2 + 220 + panelPadding*2
 
-	// Compact mode on narrow mobile screens: CRT on left, single control strip on right.
+	// Portrait full-deck mode: stack CRT on top, horizontal channel strip in middle, trigger/knobs on bottom.
+	if bounds.Width() < minThreePanelW && bounds.Height() >= 260 {
+		crtH := min(bounds.Height()*0.42, 174.0)
+		crt := spatial.NewRect(bounds.Min.X+panelPadding, bounds.Min.Y+panelPadding, max(0, bounds.Width()-panelPadding*2), crtH)
+		left := spatial.NewRect(bounds.Min.X, crt.Max.Y+6, bounds.Width(), 70.0)
+		rightY := left.Max.Y + 2
+		right := spatial.NewRect(bounds.Min.X, rightY, bounds.Width(), max(0, bounds.Max.Y-rightY))
+
+		return panelRegions{left: left, crt: crt, right: right}
+	}
+
+	// Compact mode on short narrow screens: CRT on left, single control strip on right.
 	if bounds.Width() < minThreePanelW {
 		bw := min(156.0, bounds.Width()*0.40)
 		crtW := max(0, bounds.Width()-bw-panelPadding*2)
@@ -547,6 +562,10 @@ func splitPanels(bounds spatial.Rect) panelRegions {
 }
 
 func leftPanelControls(left spatial.Rect) []BezelControl {
+	if left.Height() < 120 {
+		return compactLeftPanelControls(left)
+	}
+
 	out := make([]BezelControl, 0, channelCount+2)
 	x := left.Min.X + panelPadding + 16 // Leave room for BNC jack column on far left
 	w := max(0, left.Width()-panelPadding*2-16)
@@ -581,53 +600,109 @@ func leftPanelControls(left spatial.Rect) []BezelControl {
 	return out
 }
 
-func rightPanelControls(right spatial.Rect) []BezelControl {
+func compactLeftPanelControls(left spatial.Rect) []BezelControl {
+	const gap = 6.0
+
+	x := left.Min.X + panelPadding
+	w := max(0, left.Width()-panelPadding*2)
+	chW := max(0, (w-gap*float64(channelCount-1))/float64(channelCount))
+	out := make([]BezelControl, 0, channelCount+2)
+
+	for i := range channelCount {
+		cx := x + float64(i)*(chW+gap)
+		out = append(out, BezelControl{
+			Hit:  ControlHit{Kind: ControlChannel, Channel: Channel(i)},
+			Rect: spatial.NewRect(cx, left.Min.Y+6, chW, 26),
+		})
+	}
+
+	halfW := max(0, (w-gap)/2)
+	row2Y := left.Min.Y + 38
+	out = append(out,
+		BezelControl{
+			Hit:  ControlHit{Kind: ControlCoupling},
+			Rect: spatial.NewRect(x, row2Y, halfW, 24),
+		},
+		BezelControl{
+			Hit:  ControlHit{Kind: ControlGain},
+			Rect: spatial.NewRect(x+halfW+gap, row2Y, w-halfW-gap, 24),
+		},
+	)
+
+	return out
+}
+
+type rightMetrics struct {
+	dialR, dialCX, dialCY float64
+	btnX, btnY, btnW      float64
+	btnGap, btnH          float64
+	persCX, illumCX       float64
+	knobY                 float64
+}
+
+func computeRightMetrics(right spatial.Rect) rightMetrics {
 	x := right.Min.X + panelPadding
 	w := max(0, right.Width()-panelPadding*2)
-	tall := right.Height() >= 340
 
-	dialR, dialCY, btnY, btnGap, knobY := knobRadiusLarge, right.Min.Y+62, right.Min.Y+32, 32.0, right.Max.Y-38
-	if tall {
-		dialR, dialCY, btnY, btnGap, knobY = 28.0, right.Min.Y+110, right.Min.Y+56, 38.0, right.Max.Y-82
+	m := rightMetrics{
+		dialR:   knobRadiusLarge,
+		dialCX:  x + w*0.28,
+		dialCY:  right.Min.Y + 62,
+		btnX:    x + w*0.56,
+		btnY:    right.Min.Y + 28,
+		btnGap:  28.0,
+		btnH:    actionBtnH,
+		persCX:  x + w*0.24,
+		illumCX: x + w*0.58,
+		knobY:   right.Max.Y - 38,
 	}
 
-	dialCX := x + w*0.28
-	dialBox := (dialR + knobHitPad) * 2
-	btnX := x + w*0.56
-	btnW := max(0, x+w-btnX)
+	if right.Height() >= 340 {
+		m.dialR, m.dialCY, m.btnY, m.btnGap, m.knobY = 28.0, right.Min.Y+110, right.Min.Y+56, 38.0, right.Max.Y-82
+		m.persCX, m.illumCX = x+w*0.26, x+w*0.72
+	} else if right.Height() < 175 {
+		m.dialR, m.dialCY, m.btnY, m.btnGap, m.btnH, m.knobY = 16.0, right.Min.Y+48, right.Min.Y+26, 26.0, 22.0, right.Max.Y-26
+		m.dialCX, m.persCX, m.illumCX, m.btnX = x+w*0.24, x+w*0.13, x+w*0.36, x+w*0.52
+	}
+
+	m.btnW = max(0, x+w-m.btnX)
+
+	return m
+}
+
+func rightPanelControls(right spatial.Rect) []BezelControl {
+	m := computeRightMetrics(right)
+	dialBox := (m.dialR + knobHitPad) * 2
 	knobBox := (knobRadiusSmall + knobHitPad) * 2
-	persCX := x + w*0.24
-	illumCX := x + w*0.58
-
-	if tall {
-		persCX = x + w*0.26
-		illumCX = x + w*0.72
-	}
 
 	return []BezelControl{
 		{
 			Hit:  ControlHit{Kind: ControlTimebase},
-			Rect: spatial.NewRect(dialCX-dialBox/2, dialCY-dialBox/2, dialBox, dialBox),
+			Rect: spatial.NewRect(m.dialCX-dialBox/2, m.dialCY-dialBox/2, dialBox, dialBox),
 		},
 		{
 			Hit:  ControlHit{Kind: ControlHold},
-			Rect: spatial.NewRect(btnX, btnY, btnW, actionBtnH),
+			Rect: spatial.NewRect(m.btnX, m.btnY, m.btnW, m.btnH),
 		},
 		{
 			Hit:  ControlHit{Kind: ControlMaximize},
-			Rect: spatial.NewRect(btnX, btnY+btnGap, btnW, actionBtnH),
+			Rect: spatial.NewRect(m.btnX, m.btnY+m.btnGap, m.btnW, m.btnH),
 		},
 		{
 			Hit:  ControlHit{Kind: ControlTheme},
-			Rect: spatial.NewRect(btnX, btnY+btnGap*2, btnW, actionBtnH),
+			Rect: spatial.NewRect(m.btnX, m.btnY+m.btnGap*2, m.btnW, m.btnH),
+		},
+		{
+			Hit:  ControlHit{Kind: ControlCapture},
+			Rect: spatial.NewRect(m.btnX, m.btnY+m.btnGap*3, m.btnW, m.btnH),
 		},
 		{
 			Hit:  ControlHit{Kind: ControlPersist},
-			Rect: spatial.NewRect(persCX-knobBox/2, knobY-knobBox/2, knobBox, knobBox),
+			Rect: spatial.NewRect(m.persCX-knobBox/2, m.knobY-knobBox/2, knobBox, knobBox),
 		},
 		{
 			Hit:  ControlHit{Kind: ControlIllum},
-			Rect: spatial.NewRect(illumCX-knobBox/2, knobY-knobBox/2, knobBox, knobBox),
+			Rect: spatial.NewRect(m.illumCX-knobBox/2, m.knobY-knobBox/2, knobBox, knobBox),
 		},
 	}
 }

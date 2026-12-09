@@ -51,5 +51,7 @@ func TestSolveNominalOverloadThrottleAndPID(t *testing.T) {
 	assert.Equal(t, "PolyfuseClamped", physics.StatePolyfuseClamped.String())
 	assert.Equal(t, "ThermalThrottle", physics.StateThermalThrottle.String())
 	assert.Equal(t, "Brownout", physics.StateBrownout.String())
+	assert.Equal(t, "PartBlown", physics.StatePartBlown.String())
+	assert.Equal(t, "BoardBricked", physics.StateBoardBricked.String())
 	assert.Equal(t, "Unknown", physics.OperatingState(99).String())
 }

@@ -13,6 +13,9 @@ import (
 	"github.com/weszeloos/breadbored/internal/catalog"
 	"github.com/weszeloos/breadbored/internal/client"
 	"github.com/weszeloos/breadbored/internal/client/scope"
+	"github.com/weszeloos/breadbored/internal/client/ui"
+	bbidentity "github.com/weszeloos/breadbored/internal/identity"
+	"github.com/weszeloos/breadbored/internal/jobs"
 	"github.com/weszeloos/breadbored/internal/save"
 	"github.com/weszeloos/breadbored/internal/session"
 	"github.com/weszeloos/spork/pkg/blob"
@@ -30,24 +33,40 @@ type cliOptions struct {
 	scopeIllum   int
 	openSettings bool
 	guardOpen    bool
+	fieldBayOpen bool
 	demoEpoch    int
+	demoState    string
+	width        int
+	height       int
+	startTab     string
 }
 
 const (
-	defaultRigID        = "workbench-bit0"
-	defaultRigName      = "Bit 0 Prototype Breadboard"
-	defaultSlotKey      = "primary.save"
-	defaultPrefsKey     = "settings.json"
-	defaultShotDir      = "/Users/weszeloos/idle/screenshots"
-	defaultShotFrames   = 45
-	defaultIllumStep    = 2
-	autoShotWarmup      = 30 * time.Second
-	autoShotWarmupSteps = 60
-	windowTitle         = "breadbored — Jump hours, quiet wires."
-	simTicksPerSec      = 10
-	demoMaxEpochBit     = 7
-	demoPartLevelBase   = 2
-	demoUARTLevel       = 3
+	defaultRigID          = "workbench-bit0"
+	defaultRigName        = "Bit 0 Prototype Breadboard"
+	defaultSlotKey        = "primary.save"
+	defaultPrefsKey       = "settings.json"
+	defaultShotDir        = "/Users/weszeloos/idle/screenshots"
+	defaultShotFrames     = 45
+	defaultIllumStep      = 2
+	autoShotWarmup        = 30 * time.Second
+	autoShotWarmupSteps   = 60
+	windowTitle           = "breadbored — Jump hours, quiet wires."
+	simTicksPerSec        = 10
+	demoMaxEpochBit       = 7
+	demoPartLevelBase     = 2
+	demoUARTLevel         = 3
+	demoOverloadXtalLevel = 5
+	demoBoostSteps        = 3
+	demoBrickDuration     = 8 * time.Second
+	demoBrickMaxSteps     = 100
+	demoLogisticsWarmup   = 2 * time.Minute
+	demoLogisticsSteps    = 150
+	demoSpareLDOCount     = 4
+	demoSpareUARTCount    = 2
+	demoSalvageStepDur    = 2 * time.Second
+	demoSalvageDoneDur    = 12 * time.Second
+	demoSalvageDoneSteps  = 150
 )
 
 func main() {
@@ -63,7 +82,12 @@ func main() {
 	flag.IntVar(&opts.scopeIllum, "scope-illum", defaultIllumStep, "initial oscilloscope ILLUM dial step (0=OFF .. 4=MAX)")
 	flag.BoolVar(&opts.openSettings, "open-settings", false, "open the 19-inch Workbench Settings Rack on startup")
 	flag.BoolVar(&opts.guardOpen, "guard-open", false, "lift the red bench-wipe safety guard when --open-settings is active")
+	flag.BoolVar(&opts.fieldBayOpen, "field-bay-open", false, "start with the collapsible Field Unit Bay expanded")
 	flag.IntVar(&opts.demoEpoch, "demo-epoch", -1, "optional non-saving visual preview epoch bit (0..7) for screenshots")
+	flag.StringVar(&opts.demoState, "demo-state", "", "optional non-saving preview state: unclipped, blown, bricked, logistics, salvage, or salvage-done")
+	flag.IntVar(&opts.width, "width", client.DefaultWidth, "initial window width in logical pixels")
+	flag.IntVar(&opts.height, "height", client.DefaultHeight, "initial window height in logical pixels")
+	flag.StringVar(&opts.startTab, "tab", "", "optional initial HUD tab: parts, scope, tools, certify, or books")
 
 	flag.Parse()
 
@@ -74,14 +98,24 @@ func main() {
 }
 
 func runClient(ctx context.Context, opts cliOptions) error {
+	ctx, _, err := bbidentity.Resolve(ctx, bbidentity.ConfigFromEnv())
+	if err != nil {
+		return err
+	}
+
 	clk := chrono.NewSystemClock()
 	blobs := defaultBlobStore()
+	slotKey := bbidentity.ScopedKey(ctx, defaultSlotKey)
+	prefsKey := bbidentity.ScopedKey(ctx, defaultPrefsKey)
+	packResult := loadStartupJobPack(ctx, clk)
 
 	sess, err := session.New(session.Config{
-		ID:      defaultRigID,
-		Name:    defaultRigName,
-		FixedDT: time.Second / simTicksPerSec,
-		Clock:   clk,
+		ID:            defaultRigID,
+		Name:          defaultRigName,
+		FixedDT:       time.Second / simTicksPerSec,
+		Clock:         clk,
+		JobPack:       packResult.Pack,
+		JobPackSource: packResult.Source,
 	})
 	if err != nil {
 		return err
@@ -92,8 +126,8 @@ func runClient(ctx context.Context, opts cliOptions) error {
 		return err
 	}
 
-	if opts.demoEpoch < 0 {
-		_, _ = store.Load(ctx, defaultSlotKey, sess)
+	if opts.demoEpoch < 0 && opts.demoState == "" {
+		_, _ = store.Load(ctx, slotKey, sess)
 	}
 
 	app, err := client.NewApp(sess)
@@ -102,19 +136,19 @@ func runClient(ctx context.Context, opts cliOptions) error {
 	}
 	defer app.Close()
 
-	loadPrefs(ctx, blobs, app)
+	loadPrefs(ctx, blobs, prefsKey, app)
 
-	if opts.demoEpoch < 0 {
+	if opts.demoEpoch < 0 && opts.demoState == "" {
 		app.SetOnSave(func() {
-			_ = store.Save(ctx, defaultSlotKey, sess)
-			savePrefs(ctx, blobs, app)
+			_ = store.Save(ctx, slotKey, sess)
+			savePrefs(ctx, blobs, prefsKey, app)
 		})
 	}
 
 	app.SetScreenshotDir(opts.shotDir)
 	applyStartupOverrides(app, sess, opts)
 
-	ebiten.SetWindowSize(client.DefaultWidth, client.DefaultHeight)
+	ebiten.SetWindowSize(max(1, opts.width), max(1, opts.height))
 	ebiten.SetWindowTitle(windowTitle)
 	ebiten.SetWindowResizingMode(ebiten.WindowResizingModeEnabled)
 
@@ -125,8 +159,22 @@ func runClient(ctx context.Context, opts cliOptions) error {
 	return nil
 }
 
+func loadStartupJobPack(ctx context.Context, clk chrono.Clock) jobs.SyncResult {
+	syncer := jobs.NewSyncer(
+		jobs.SyncConfigFromEnv(),
+		defaultJobPackCache(),
+		jobs.VerifierFromEnv(),
+		nil,
+		clk,
+	)
+
+	return syncer.LoadOrSync(ctx)
+}
+
 func applyStartupOverrides(app *client.App, sess *session.Session, opts cliOptions) {
 	if opts.scopeMax {
+		_ = sess.Diagnostics().UnlockTool(catalog.ToolOscilloscope)
+
 		app.Scope().ToggleExpanded()
 	}
 
@@ -148,13 +196,40 @@ func applyStartupOverrides(app *client.App, sess *session.Session, opts cliOptio
 		app.HUD().Settings().SetSafetyGuardOpen(opts.guardOpen)
 	}
 
+	if opts.fieldBayOpen {
+		app.Viewport().SetFieldBayOpen(true)
+	}
+
+	applyStartTab(app, opts.startTab)
+	applyDemoAndShotOverrides(app, sess, opts)
+}
+
+func applyStartTab(app *client.App, tab string) {
+	tabs := map[string]ui.Tab{
+		"parts":   ui.TabWorkshop,
+		"scope":   ui.TabScope,
+		"tools":   ui.TabTools,
+		"certify": ui.TabCertify,
+		"books":   ui.TabBookshelf,
+	}
+
+	if t, ok := tabs[tab]; ok {
+		app.HUD().SetTab(t)
+	}
+}
+
+func applyDemoAndShotOverrides(app *client.App, sess *session.Session, opts cliOptions) {
 	if opts.demoEpoch >= 0 && opts.demoEpoch <= demoMaxEpochBit {
 		applyDemoEpoch(sess, opts.demoEpoch)
 	}
 
-	if opts.shotPath != "" {
+	if opts.demoState != "" {
+		applyDemoState(sess, opts.demoState)
+	} else if opts.shotPath != "" {
 		_, _ = sess.JumpHours(autoShotWarmup, autoShotWarmupSteps)
+	}
 
+	if opts.shotPath != "" {
 		app.ScheduleAutoScreenshot(opts.shotPath, opts.shotFrames, true)
 	}
 }
@@ -162,27 +237,91 @@ func applyStartupOverrides(app *client.App, sess *session.Session, opts cliOptio
 func applyDemoEpoch(sess *session.Session, bitIdx int) {
 	ep := catalog.EpochBit(1 << uint(bitIdx))
 	_ = sess.Epoch().Restore(ep, uint8(ep-1))
-	_ = sess.Rack().SetCount("xtal_osc", demoPartLevelBase)
-	_ = sess.Rack().SetCount("ldo_rail", demoPartLevelBase)
-	_ = sess.Rack().SetCount("heatsink_fin", demoPartLevelBase)
-	_ = sess.Rack().SetCount("uart_fifo", demoUARTLevel)
 
 	if ep >= catalog.Bit1MultiLayerPCB {
+		_ = sess.Rack().SetCount("xtal_osc", demoPartLevelBase)
+		_ = sess.Rack().SetCount("ldo_rail", demoPartLevelBase)
+		_ = sess.Rack().SetCount("heatsink_fin", demoPartLevelBase)
+		_ = sess.Rack().SetCount("uart_fifo", demoUARTLevel)
 		_ = sess.Rack().SetCount("ptc_polyfuse", 1)
 		_ = sess.Diagnostics().UnlockTool(catalog.ToolMultimeter)
 		_ = sess.Diagnostics().UnlockTool(catalog.ToolBenchSupply)
+		_ = sess.Diagnostics().UnlockTool(catalog.ToolSolderingStation)
 	}
 
 	if ep >= catalog.Bit2BareMetalMCU {
 		_ = sess.Rack().SetCount("spi_dma_ring", demoPartLevelBase)
-		_ = sess.Diagnostics().UnlockTool(catalog.ToolSolderingStation)
+		_ = sess.Diagnostics().UnlockTool(catalog.ToolOscilloscope)
+	}
+
+	if ep >= catalog.Bit3EmbeddedRTOS {
+		_ = sess.Diagnostics().UnlockTool(catalog.ToolLogicAnalyzer)
+	}
+
+	if ep >= catalog.Bit5TelemetryBroker {
+		_ = sess.Diagnostics().UnlockTool(catalog.ToolEMCProbe)
 	}
 
 	sess.SetOverrideJumper(false)
 }
 
-func loadPrefs(ctx context.Context, blobs blob.Store, app *client.App) {
-	rc, _, err := blobs.Get(ctx, defaultPrefsKey)
+func applyDemoState(sess *session.Session, mode string) {
+	switch mode {
+	case "unclipped":
+		sess.SetLeadConnected(false)
+	case "blown":
+		// Push unprotected Bit 0 board past supply rating to trigger a real single-part blowout.
+		_ = sess.Rack().SetCount("xtal_osc", demoOverloadXtalLevel)
+		sess.SetOverrideJumper(true)
+		_, _ = sess.Step(time.Second)
+	case "bricked":
+		// Drive sustained thermal runaway with JP1 override until board integrity hits 0%.
+		_ = sess.Rack().SetCount("xtal_osc", demoOverloadXtalLevel)
+		_ = sess.Rack().SetCount("ptc_polyfuse", 1)
+		_ = sess.Diagnostics().UnlockTool(catalog.ToolBenchSupply)
+		sess.StepTargetVcore(demoBoostSteps)
+		sess.StepClockMultiplier(demoBoostSteps)
+		sess.SetOverrideJumper(true)
+		_, _ = sess.JumpHours(demoBrickDuration, demoBrickMaxSteps)
+	case "logistics":
+		// Populate Parts Bin spares, active bench build queue, and in-transit single + bulk reel orders.
+		_, _ = sess.JumpHours(demoLogisticsWarmup, demoLogisticsSteps)
+		_ = sess.Rack().SetCount("xtal_osc", 1)
+		_ = sess.Rack().AddSpare("ldo_rail", demoSpareLDOCount)
+		_ = sess.Rack().AddSpare("uart_fifo", demoSpareUARTCount)
+		_, _ = sess.InstallFromBin("ldo_rail")
+		_, _ = sess.InstallFromBin("uart_fifo")
+		_, _ = sess.OrderPart("xtal_osc", session.OrderOptions{AutoInstall: true})
+		_, _ = sess.OrderPart("heatsink_fin", session.OrderOptions{BulkReel: true})
+		_, _ = sess.Step(time.Second)
+	case "salvage", "salvage-done":
+		applyDemoSalvageState(sess, mode == "salvage-done")
+	}
+}
+
+func applyDemoSalvageState(sess *session.Session, complete bool) {
+	_, _ = sess.JumpHours(demoLogisticsWarmup, demoLogisticsSteps)
+	if !complete {
+		_ = sess.Rack().AddSpare("ldo_rail", demoSpareUARTCount)
+		_, _ = sess.InstallFromBin("ldo_rail")
+	}
+
+	_, _ = sess.MountScrapBoard()
+	_ = sess.ToggleSalvageDMM()
+	_ = sess.SetPSULeadTarget(session.PSULeadSide)
+	_ = sess.StartSalvage()
+
+	if complete {
+		_, _ = sess.JumpHours(demoSalvageDoneDur, demoSalvageDoneSteps)
+
+		return
+	}
+
+	_, _ = sess.Step(demoSalvageStepDur)
+}
+
+func loadPrefs(ctx context.Context, blobs blob.Store, prefsKey string, app *client.App) {
+	rc, _, err := blobs.Get(ctx, prefsKey)
 	if err != nil {
 		return
 	}
@@ -194,9 +333,9 @@ func loadPrefs(ctx context.Context, blobs blob.Store, app *client.App) {
 	}
 }
 
-func savePrefs(ctx context.Context, blobs blob.Store, app *client.App) {
+func savePrefs(ctx context.Context, blobs blob.Store, prefsKey string, app *client.App) {
 	raw, err := app.HUD().Settings().MarshalPrefs()
 	if err == nil {
-		_, _ = blobs.Put(ctx, defaultPrefsKey, bytes.NewReader(raw))
+		_, _ = blobs.Put(ctx, prefsKey, bytes.NewReader(raw))
 	}
 }

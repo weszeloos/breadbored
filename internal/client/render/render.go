@@ -1,6 +1,6 @@
 // Package render draws the interactive ESD lab bench viewport: anti-static
-// silicone mat, perimeter lab props, epoch-evolving breadboard/PCB/ASIC
-// centerpieces, live incoming stress waves, orbiting DMA interceptors, and VFX.
+// silicone mat, tool-gated diegetic bench instruments, grounded power leads,
+// 8 epoch-evolving breadboard/PCB/ASIC centerpieces, and thermal/smoke VFX.
 package render
 
 import (
@@ -10,7 +10,6 @@ import (
 
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/text/v2"
-	"github.com/weszeloos/breadbored/internal/arena"
 	"github.com/weszeloos/breadbored/internal/physics"
 	"github.com/weszeloos/breadbored/internal/session"
 	"github.com/weszeloos/sprocketry/pkg/ebitkit/camera"
@@ -20,14 +19,18 @@ import (
 	"golang.org/x/image/font/gofont/gomono"
 )
 
-// Viewport owns the 2D camera, particle pool, floating credit popups, and animation phase.
+// Viewport owns the 2D camera, particle pool, floating credit popups, hover cursor, and animation phase.
 type Viewport struct {
-	cam       *camera.Camera
-	particles *vfx.ParticlePool
-	popups    *vfx.FloatingTextPool
-	faceSrc   *text.GoTextFaceSource
-	center    spatial.Vec2
-	phase     float64
+	cam          *camera.Camera
+	particles    *vfx.ParticlePool
+	popups       *vfx.FloatingTextPool
+	faceSrc      *text.GoTextFaceSource
+	center       spatial.Vec2
+	hoverPt      spatial.Vec2
+	hasHover     bool
+	fieldBayOpen bool
+	phase        float64
+	clockPhase   float64
 }
 
 const (
@@ -38,14 +41,12 @@ const (
 	defaultPopupCap     = 32
 	coreDieRadius       = 28.0
 	iridescenceRadius   = 36.0
-	dmaOrbDrawRadius    = 7.0
 	iridescenceSpeed    = 2.4
 	sparkBurstVel       = 64.0
 	sparkLifetime       = 0.65
 	popupRiseVel        = -28.0
 	popupLifetime       = 1.15
 	overloadTrauma      = 0.35
-	coreHitTrauma       = 0.16
 	twoPi               = 2.0 * math.Pi
 	byteMax             = 255.0
 	strokeMed           = 2.0
@@ -87,6 +88,23 @@ func (v *Viewport) Resize(width, height float64) {
 	v.cam.SetViewport(width, height)
 }
 
+// FieldBayOpen reports whether the collapsible Field Unit Bay drawer is currently expanded.
+func (v *Viewport) FieldBayOpen() bool {
+	return v.fieldBayOpen
+}
+
+// SetFieldBayOpen expands or collapses the side Field Unit Bay drawer.
+func (v *Viewport) SetFieldBayOpen(open bool) {
+	v.fieldBayOpen = open
+}
+
+// ToggleFieldBay flips the collapsible Field Unit Bay drawer open or closed.
+func (v *Viewport) ToggleFieldBay() bool {
+	v.fieldBayOpen = !v.fieldBayOpen
+
+	return v.fieldBayOpen
+}
+
 // SpawnCreditPopup spawns a rising floating credit or status indicator above the centerpiece.
 func (v *Viewport) SpawnCreditPopup(label string) {
 	v.popups.Spawn(vfx.FloatingText{
@@ -98,19 +116,12 @@ func (v *Viewport) SpawnCreditPopup(label string) {
 	})
 }
 
-// RecordArenaOutcome emits spark bursts for DMA interceptions and subtle trauma for core hits.
-func (v *Viewport) RecordArenaOutcome(out arena.StepOutcome) {
-	if out.Intercepted > 0 {
-		v.emitRadialBurst(v.center, color.RGBA{R: 105, G: 238, B: 255, A: 255}, 5, 72.0)
-	}
-
-	if out.CoreHits > 0 {
-		v.cam.AddTrauma(coreHitTrauma)
-		v.emitRadialBurst(v.center, color.RGBA{R: 255, G: 175, B: 55, A: 255}, 6, 56.0)
-	}
+// HitTestJP1 reports whether screen-space point pt landed on the physical JP1 shunt header on the ESD mat.
+func (v *Viewport) HitTestJP1(pt spatial.Vec2, bounds spatial.Rect) bool {
+	return JP1Rect(bounds).Contains(pt)
 }
 
-// Update advances shader phase, camera shake decay, and particle/popup pools.
+// Update advances shader phase, clock-synced heartbeat phase, camera shake decay, and particle/popup pools.
 func (v *Viewport) Update(dt float64, eq physics.Equilibrium) {
 	if dt <= 0 {
 		return
@@ -118,9 +129,21 @@ func (v *Viewport) Update(dt float64, eq physics.Equilibrium) {
 
 	v.phase = math.Mod(v.phase+iridescenceSpeed*dt, twoPi)
 
-	if eq.OperatingState == physics.StateMagicSmoke {
+	clkRate := 1.8
+	if eq.EffectiveClockHz > 0 {
+		clkRate = min(9.5, max(1.8, math.Log10(max(10.0, eq.EffectiveClockHz))*1.15-3.2))
+	}
+
+	v.clockPhase = math.Mod(v.clockPhase+clkRate*twoPi*dt*0.35, twoPi)
+
+	switch eq.OperatingState {
+	case physics.StateMagicSmoke:
 		v.cam.AddTrauma(overloadTrauma)
 		v.emitMagicSmokePlume(eq.TempCelsius)
+	case physics.StatePartBlown:
+		v.emitBlownSmokeWisp()
+	case physics.StateNominal, physics.StatePolyfuseClamped, physics.StateThermalThrottle, physics.StateBrownout, physics.StateBoardBricked:
+		// No smoke particle emission in non-smoke states.
 	}
 
 	v.cam.Update(dt)
@@ -128,7 +151,7 @@ func (v *Viewport) Update(dt float64, eq physics.Equilibrium) {
 	v.popups.Update(dt)
 }
 
-// Draw renders the ESD lab bench, hardware centerpiece, active stress waves, DMA orbs, and VFX.
+// Draw renders the ESD lab bench, hardware centerpiece, unlocked desk instruments/probes, and VFX.
 func (v *Viewport) Draw(dst *ebiten.Image, sess *session.Session, bounds spatial.Rect) {
 	if dst == nil || sess == nil {
 		return
@@ -137,10 +160,14 @@ func (v *Viewport) Draw(dst *ebiten.Image, sess *session.Session, bounds spatial
 	v.center = bounds.Center()
 
 	v.drawESDBench(dst, sess, bounds)
+	v.drawFieldUmbilicalLayer(dst, sess, bounds)
+	v.drawSideBoardSlot(dst, sess, bounds)
 	v.drawHardwareCenterpiece(dst, sess, bounds)
-	v.drawArenaOverlay(dst, sess, bounds)
+	v.drawBoardProbeClips(dst, sess, bounds)
+	v.drawFieldUnitBay(dst, sess, bounds)
 	v.particles.DrawCircles(dst)
 	v.drawFloatingPopups(dst)
+	v.drawProbeInspection(dst, sess, bounds)
 }
 
 // ThermalColor maps silicon die temperature in Celsius to a smooth heatmap RGBA color.
@@ -177,6 +204,10 @@ func StateAccentColor(state physics.OperatingState) color.RGBA {
 		return color.RGBA{R: 225, G: 42, B: 58, A: 255}
 	case physics.StateBrownout:
 		return color.RGBA{R: 130, G: 145, B: 170, A: 255}
+	case physics.StatePartBlown:
+		return color.RGBA{R: 245, G: 115, B: 45, A: 255}
+	case physics.StateBoardBricked:
+		return color.RGBA{R: 215, G: 38, B: 48, A: 255}
 	default:
 		return color.RGBA{R: 180, G: 180, B: 180, A: 255}
 	}
@@ -211,19 +242,15 @@ func (v *Viewport) emitMagicSmokePlume(tempC float64) {
 	})
 }
 
-func (v *Viewport) emitRadialBurst(origin spatial.Vec2, col color.RGBA, count int, speed float64) {
-	step := twoPi / float64(max(1, count))
-	for i := range count {
-		ang := v.phase + float64(i)*step
-		sin, cos := math.Sincos(ang)
-		v.particles.Emit(vfx.Particle{
-			Pos:      origin,
-			Vel:      spatial.Vec2{X: cos * speed, Y: sin * speed},
-			Radius:   2.4,
-			Color:    col,
-			Lifetime: 0.45,
-		})
-	}
+func (v *Viewport) emitBlownSmokeWisp() {
+	sin, cos := math.Sincos(v.phase * 1.9)
+	v.particles.Emit(vfx.Particle{
+		Pos:      spatial.Vec2{X: v.center.X + cos*6, Y: v.center.Y - 6},
+		Vel:      spatial.Vec2{X: sin * 9, Y: -24},
+		Radius:   5.2,
+		Color:    color.RGBA{R: 162, G: 170, B: 182, A: 135},
+		Lifetime: 0.95,
+	})
 }
 
 func (v *Viewport) drawFloatingPopups(dst *ebiten.Image) {

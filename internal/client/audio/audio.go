@@ -78,11 +78,17 @@ func (c *LabController) Close() {
 
 func (c *LabController) handleEvent(ev session.Event) {
 	switch ev.Kind {
-	case session.EventPartPurchased:
+	case session.EventPartPurchased, session.EventPartRemoved, session.EventPartReworked,
+		session.EventOrderPlaced, session.EventBuildQueued, session.EventBuildCompleted,
+		session.EventUnitRoleChanged, session.EventPSULeadRouted, session.EventScrapMounted,
+		session.EventSalvageStarted, session.EventScrapCleared, session.EventBenchJobAccepted:
 		c.mixer.TriggerSFX("relay_click", defaultGain, defaultPitch, clickDuration)
-	case session.EventToolUnlocked:
+	case session.EventToolUnlocked, session.EventAnomalyCaptured, session.EventOrderDelivered,
+		session.EventSalvageCompleted, session.EventBenchJobCompleted, session.EventJobPackSynced:
 		c.mixer.TriggerSFX("bench_beep", defaultGain, defaultPitch, beepDuration)
-	case session.EventEpochCertified:
+	case session.EventPartBlown, session.EventBoardBricked:
+		c.mixer.TriggerSFX("magic_smoke_pop", 1.0, defaultPitch, tripDuration)
+	case session.EventEpochCertified, session.EventBoardRespinned:
 		c.mixer.TriggerSFX("epoch_chime", defaultGain, chimePitch, chimeDuration)
 		c.mixer.CrossfadeAmbient(ambientStemForEpoch(ev.Epoch), crossfadeDuration)
 	case session.EventOperatingStateChanged:
@@ -92,7 +98,7 @@ func (c *LabController) handleEvent(ev session.Event) {
 
 func (c *LabController) handleStateChange(state physics.OperatingState) {
 	switch state {
-	case physics.StateMagicSmoke:
+	case physics.StateMagicSmoke, physics.StatePartBlown, physics.StateBoardBricked:
 		c.mixer.TriggerSFX("magic_smoke_pop", 1.0, defaultPitch, tripDuration)
 	case physics.StatePolyfuseClamped:
 		c.mixer.TriggerSFX("polyfuse_trip", defaultGain, defaultPitch, tripDuration)

@@ -18,6 +18,9 @@ type BenchTool uint8
 // PartCategory groups upgradeable hardware components into workshop branches.
 type PartCategory uint8
 
+// UnitRole identifies the tethered Autonomous Field Unit's mission archetype.
+type UnitRole uint8
+
 // EpochSpec defines the burn-in certification requirements for advancing past an epoch.
 type EpochSpec struct {
 	Bit            EpochBit
@@ -30,6 +33,8 @@ type EpochSpec struct {
 	MinSNRDecibels float64
 	RequiredRnD    unit.Quantity
 	RequiredTools  BenchTool
+	BoardCapacity  uint64
+	BoardUnitLabel string
 }
 
 // PartSpec defines a repeatable hardware component upgrade in the workshop catalog.
@@ -48,6 +53,11 @@ type PartSpec struct {
 	BusBytesDelta    float64
 	GrantsPolyfuse   bool
 	GrantsPID        bool
+	AssemblyTime     time.Duration
+	LeadTime         time.Duration
+	ReelQuantity     uint64
+	ReelDiscount     float64
+	Footprint        uint64
 }
 
 // ToolSpec defines a one-time diagnostic bench instrument unlock.
@@ -128,6 +138,86 @@ const (
 	// CatTelemetry covers ADCs, serial buses, DMA channels, and RF frames.
 	CatTelemetry
 )
+
+const (
+	// RoleScout prioritizes ultra-low power draw, clean sensor SNR, and cool thermals.
+	RoleScout UnitRole = iota
+	// RoleRelay prioritizes RF burst headroom, EMC shielding, and Five-Nines telemetry.
+	RoleRelay
+	// RoleBruiser prioritizes raw compute Ops, surge hardening, and high thermal mass.
+	RoleBruiser
+	// RoleFieldTech prioritizes bus versatility, diagnostic precision, and failover.
+	RoleFieldTech
+
+	unitRoleCount = 4
+)
+
+// AllUnitRoles returns all 4 canonical Autonomous Field Unit archetypes in cycle order.
+func AllUnitRoles() []UnitRole {
+	return []UnitRole{RoleScout, RoleRelay, RoleBruiser, RoleFieldTech}
+}
+
+// Valid reports whether r is a defined UnitRole.
+func (r UnitRole) Valid() bool {
+	return r < unitRoleCount
+}
+
+// Next cycles to the next UnitRole archetype.
+func (r UnitRole) Next() UnitRole {
+	if !r.Valid() {
+		return RoleScout
+	}
+
+	return (r + 1) % unitRoleCount
+}
+
+// String returns the canonical human-readable archetype name.
+func (r UnitRole) String() string {
+	switch r {
+	case RoleScout:
+		return "Scout"
+	case RoleRelay:
+		return "Relay"
+	case RoleBruiser:
+		return "Bruiser"
+	case RoleFieldTech:
+		return "Field-Tech"
+	default:
+		return "Scout"
+	}
+}
+
+// ShortLabel returns a compact uppercase chassis plate label.
+func (r UnitRole) ShortLabel() string {
+	switch r {
+	case RoleScout:
+		return "SCOUT"
+	case RoleRelay:
+		return "RELAY"
+	case RoleBruiser:
+		return "BRUISER"
+	case RoleFieldTech:
+		return "FLD-TECH"
+	default:
+		return "SCOUT"
+	}
+}
+
+// TraitSummary returns a compact engineering trait summary for the field-unit bay.
+func (r UnitRole) TraitSummary() string {
+	switch r {
+	case RoleScout:
+		return "LOW PWR · HI SNR"
+	case RoleRelay:
+		return "RF BURST · 5x9"
+	case RoleBruiser:
+		return "PEAK OPS · THERM"
+	case RoleFieldTech:
+		return "BUS · FAILOVER"
+	default:
+		return "LOW PWR · HI SNR"
+	}
+}
 
 // SilkscreenLabel returns the PCB revision silkscreen (honoring Rev 7a on Bit 7).
 func (e EpochBit) SilkscreenLabel() string {

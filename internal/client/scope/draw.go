@@ -55,7 +55,7 @@ func (w *Widget) Draw(dst *ebiten.Image, bench *diagnostics.Bench, bounds spatia
 	reg := splitPanels(bounds)
 	w.drawCRT(dst, bench, reg.crt)
 	w.drawLeftPanel(dst, bench, reg.left)
-	w.drawRightPanel(dst, reg.right)
+	w.drawRightPanel(dst, bench, reg.right)
 }
 
 func (w *Widget) faceplatePalette() faceplatePalette {
@@ -151,7 +151,38 @@ func (w *Widget) updateCRTBuffer(bench *diagnostics.Bench, cw, ch int) {
 		w.drawChannelTrace(w.crtBuf, bench, cfg, localBounds)
 	}
 
+	if anom := bench.ActiveAnomaly(); anom.Active {
+		w.drawAnomalyGlitch(w.crtBuf, anom, localBounds)
+	}
+
 	w.drawCRTOSD(w.crtBuf, localBounds)
+}
+
+func (w *Widget) drawAnomalyGlitch(dst *ebiten.Image, anom diagnostics.Anomaly, b spatial.Rect) {
+	gx := b.Min.X + anom.Position*b.Width()
+	midY := b.Center().Y
+	pulse := 0.5 + 0.5*math.Sin(w.phase*3.5)
+
+	// Pulsing vertical trigger capture reticle band.
+	bandCol := color.NRGBA{R: 255, G: 195, B: 55, A: uint8(32 + 42*pulse)}
+	vector.FillRect(dst, float32(gx-14), float32(b.Min.Y+18), 28, float32(b.Height()-32), bandCol, false)
+	vector.StrokeLine(dst, float32(gx), float32(b.Min.Y+18), float32(gx), float32(b.Max.Y-14), 1.2, color.RGBA{R: 255, G: 215, B: 85, A: 215}, false)
+
+	// High-frequency damped ringing transient spike.
+	spikeCol := color.RGBA{R: 255, G: 230, B: 110, A: 255}
+	prevX, prevY := float32(gx-18), float32(midY)
+
+	for i := 1; i <= 18; i++ {
+		t := float64(i) / 18.0
+		px := float32(gx - 18 + t*36)
+		env := math.Exp(-math.Abs(t-0.5) * 6.5)
+		osc := math.Sin(t*18.0+w.phase*2.5) * env * (b.Height() * 0.34)
+		py := float32(midY - osc)
+		vector.StrokeLine(dst, prevX, prevY, px, py, 2.2, spikeCol, true)
+		prevX, prevY = px, py
+	}
+
+	w.drawText(dst, fmt.Sprintf("GLITCH: %s [T]", anom.Kind), b.Min.X+8, b.Max.Y-16, fontTiny, color.RGBA{R: 255, G: 220, B: 90, A: 255})
 }
 
 func (w *Widget) drawChannelTrace(dst *ebiten.Image, bench *diagnostics.Bench, cfg ChannelConfig, bounds spatial.Rect) {
@@ -326,41 +357,51 @@ func (w *Widget) drawDSOOSD(dst *ebiten.Image, b spatial.Rect) {
 }
 
 func (w *Widget) drawLeftPanel(dst *ebiten.Image, bench *diagnostics.Bench, left spatial.Rect) {
-	if left.Width() <= 40 {
+	if left.Width() <= 40 || left.Height() <= 10 {
 		return
 	}
 
+	compact := left.Height() < 120
 	pal := w.faceplatePalette()
 
-	w.drawText(
-		dst,
-		"OSC-457b  VERTICAL",
-		left.Min.X+panelPadding,
-		left.Min.Y+8,
-		fontSmall,
-		pal.labelPrimary,
-	)
-	vector.StrokeLine(dst, float32(left.Min.X+panelPadding), float32(left.Min.Y+22), float32(left.Max.X-panelPadding), float32(left.Min.Y+22), 1.0, pal.rule, false)
+	if !compact {
+		w.drawText(
+			dst,
+			"OSC-457b  VERTICAL",
+			left.Min.X+panelPadding,
+			left.Min.Y+8,
+			fontSmall,
+			pal.labelPrimary,
+		)
+		vector.StrokeLine(dst, float32(left.Min.X+panelPadding), float32(left.Min.Y+22), float32(left.Max.X-panelPadding), float32(left.Min.Y+22), 1.0, pal.rule, false)
+	}
 
 	summary := bench.Summary()
 
 	for _, ctrl := range leftPanelControls(left) {
-		switch ctrl.Hit.Kind {
-		case ControlChannel:
-			w.drawBNCJack(dst, left.Min.X+12, ctrl.Rect.Center().Y)
-			w.drawChannelButton(dst, ctrl, summary)
-		case ControlCoupling:
-			w.drawPillButton(dst, ctrl.Rect, "CPL: "+w.CouplingLabel(), w.acCoupled, color.RGBA{R: 75, G: 230, B: 255, A: 255})
-		case ControlGain:
-			w.drawPillButton(dst, ctrl.Rect, "GAIN: "+w.GainLabel(), w.gainIdx > 0, color.RGBA{R: 255, G: 195, B: 60, A: 255})
-		case ControlNone, ControlTimebase, ControlHold, ControlPersist, ControlIllum, ControlMaximize, ControlTheme:
-			// Handled on right panel.
-		}
+		w.drawLeftPanelControl(dst, left, ctrl, summary, compact)
 	}
 
 	// In maximized bench mode, show detailed dispersion stats (Min/Max/Pk-Pk) on the left panel.
 	if left.Height() >= 340 {
 		w.drawExpandedStats(dst, summary, left)
+	}
+}
+
+func (w *Widget) drawLeftPanelControl(dst *ebiten.Image, left spatial.Rect, ctrl BezelControl, summary diagnostics.TelemetrySummary, compact bool) {
+	switch ctrl.Hit.Kind {
+	case ControlChannel:
+		if !compact {
+			w.drawBNCJack(dst, left.Min.X+12, ctrl.Rect.Center().Y)
+		}
+
+		w.drawChannelButton(dst, ctrl, summary)
+	case ControlCoupling:
+		w.drawPillButton(dst, ctrl.Rect, "CPL: "+w.CouplingLabel(), w.acCoupled, color.RGBA{R: 75, G: 230, B: 255, A: 255})
+	case ControlGain:
+		w.drawPillButton(dst, ctrl.Rect, "GAIN: "+w.GainLabel(), w.gainIdx > 0, color.RGBA{R: 255, G: 195, B: 60, A: 255})
+	case ControlNone, ControlTimebase, ControlHold, ControlPersist, ControlIllum, ControlMaximize, ControlTheme, ControlCapture:
+		// Handled on right panel.
 	}
 }
 
@@ -383,7 +424,7 @@ func (w *Widget) drawExpandedStats(dst *ebiten.Image, sum diagnostics.TelemetryS
 	}
 }
 
-func (w *Widget) drawRightPanel(dst *ebiten.Image, right spatial.Rect) {
+func (w *Widget) drawRightPanel(dst *ebiten.Image, bench *diagnostics.Bench, right spatial.Rect) {
 	if right.Width() <= 40 {
 		return
 	}
@@ -401,10 +442,13 @@ func (w *Widget) drawRightPanel(dst *ebiten.Image, right spatial.Rect) {
 	vector.StrokeLine(dst, float32(right.Min.X+panelPadding), float32(right.Min.Y+22), float32(right.Max.X-panelPadding), float32(right.Min.Y+22), 1.0, pal.rule, false)
 
 	// Green POWER + blinking TRIG'D LEDs with dark bezels so they pop on cream and dark faceplates.
+	anomActive := bench != nil && bench.ActiveAnomaly().Active
 	trigOn := !w.holdFrozen && math.Sin(w.phase*1.2) > -0.3
 
 	trigCol := color.RGBA{R: 30, G: 75, B: 48, A: 255}
-	if trigOn {
+	if anomActive {
+		trigCol = color.RGBA{R: 255, G: 195, B: 55, A: 255}
+	} else if trigOn {
 		trigCol = color.RGBA{R: 50, G: 225, B: 115, A: 255}
 	}
 
@@ -412,33 +456,60 @@ func (w *Widget) drawRightPanel(dst *ebiten.Image, right spatial.Rect) {
 	vector.FillCircle(dst, float32(right.Max.X-58), float32(right.Min.Y+13), 3.0, trigCol, true)
 	w.drawText(dst, "TRIG", right.Max.X-51, right.Min.Y+8, fontTiny, pal.labelPrimary)
 
-	// Power LED on lower-right corner.
-	vector.FillCircle(dst, float32(right.Max.X-46), float32(right.Max.Y-22), 5.0, color.RGBA{R: 32, G: 36, B: 42, A: 255}, true)
-	vector.FillCircle(dst, float32(right.Max.X-46), float32(right.Max.Y-22), 3.6, color.RGBA{R: 75, G: 230, B: 85, A: 255}, true)
-	w.drawText(dst, "PWR", right.Max.X-38, right.Max.Y-27, fontTiny, pal.labelPrimary)
+	// Power LED on lower-right corner (omitted in compact portrait deck where CAPT occupies lower-right).
+	if right.Height() >= 175 {
+		vector.FillCircle(dst, float32(right.Max.X-46), float32(right.Max.Y-22), 5.0, color.RGBA{R: 32, G: 36, B: 42, A: 255}, true)
+		vector.FillCircle(dst, float32(right.Max.X-46), float32(right.Max.Y-22), 3.6, color.RGBA{R: 75, G: 230, B: 85, A: 255}, true)
+		w.drawText(dst, "PWR", right.Max.X-38, right.Max.Y-27, fontTiny, pal.labelPrimary)
+	}
 
 	dialR := knobRadiusLarge
 	if right.Height() >= 340 {
 		dialR = 28.0
+	} else if right.Height() < 175 {
+		dialR = 16.0
 	}
 
 	for _, ctrl := range rightPanelControls(right) {
-		w.drawRightPanelControl(dst, ctrl, dialR)
+		w.drawRightPanelControl(dst, ctrl, dialR, anomActive)
 	}
 }
 
-func (w *Widget) drawRightPanelControl(dst *ebiten.Image, ctrl BezelControl, dialR float64) {
+func (w *Widget) drawRightPanelControl(dst *ebiten.Image, ctrl BezelControl, dialR float64, anomActive bool) {
 	pal := w.faceplatePalette()
 
 	switch ctrl.Hit.Kind {
 	case ControlTimebase:
 		drawLargeDualDial(dst, ctrl.Rect.Center().X, ctrl.Rect.Center().Y, dialR, knobAngle(w.timebaseIdx))
 		w.drawText(dst, "TIME/DIV", ctrl.Rect.Center().X-24, ctrl.Rect.Max.Y-2, fontTiny, pal.labelPrimary)
-	case ControlHold:
-		w.drawPillButton(dst, ctrl.Rect, "TRIG: "+w.HoldLabel(), w.holdFrozen, color.RGBA{R: 245, G: 95, B: 95, A: 255})
 	case ControlIllum:
 		drawRotaryKnob(dst, ctrl.Rect.Center().X, ctrl.Rect.Center().Y, knobRadiusSmall, knobAngleStep(w.illumIdx, illumSteps))
 		w.drawText(dst, "ILLUM: "+w.IllumLabel(), ctrl.Rect.Center().X-28, ctrl.Rect.Center().Y+knobRadiusSmall+3, fontTiny, pal.labelPrimary)
+	case ControlPersist:
+		w.drawPersistKnob(dst, ctrl.Rect, pal)
+	case ControlHold, ControlMaximize, ControlTheme, ControlCapture:
+		w.drawRightPanelButton(dst, ctrl, anomActive)
+	case ControlNone, ControlChannel, ControlCoupling, ControlGain:
+		// Handled on left panel.
+	}
+}
+
+func (w *Widget) drawPersistKnob(dst *ebiten.Image, r spatial.Rect, pal faceplatePalette) {
+	if w.theme == ThemeDigitalDSO {
+		drawDisabledKnob(dst, r.Center().X, r.Center().Y, knobRadiusSmall)
+		w.drawText(dst, "PERS: N/A", r.Center().X-26, r.Center().Y+knobRadiusSmall+3, fontTiny, pal.labelMuted)
+
+		return
+	}
+
+	drawRotaryKnob(dst, r.Center().X, r.Center().Y, knobRadiusSmall, knobAngle(w.persistIdx))
+	w.drawText(dst, "PERS: "+w.PersistLabel(), r.Center().X-26, r.Center().Y+knobRadiusSmall+3, fontTiny, pal.labelPrimary)
+}
+
+func (w *Widget) drawRightPanelButton(dst *ebiten.Image, ctrl BezelControl, anomActive bool) {
+	switch ctrl.Hit.Kind {
+	case ControlHold:
+		w.drawPillButton(dst, ctrl.Rect, "TRIG: "+w.HoldLabel(), w.holdFrozen, color.RGBA{R: 245, G: 95, B: 95, A: 255})
 	case ControlMaximize:
 		maxLabel := "VIEW: MAX"
 		if w.expanded {
@@ -448,16 +519,15 @@ func (w *Widget) drawRightPanelControl(dst *ebiten.Image, ctrl BezelControl, dia
 		w.drawPillButton(dst, ctrl.Rect, maxLabel, w.expanded, color.RGBA{R: 95, G: 195, B: 255, A: 255})
 	case ControlTheme:
 		w.drawPillButton(dst, ctrl.Rect, "DISP: "+w.ThemeLabel(), w.theme == ThemeDigitalDSO, color.RGBA{R: 185, G: 145, B: 255, A: 255})
-	case ControlPersist:
-		if w.theme == ThemeDigitalDSO {
-			drawDisabledKnob(dst, ctrl.Rect.Center().X, ctrl.Rect.Center().Y, knobRadiusSmall)
-			w.drawText(dst, "PERS: N/A", ctrl.Rect.Center().X-26, ctrl.Rect.Center().Y+knobRadiusSmall+3, fontTiny, pal.labelMuted)
-		} else {
-			drawRotaryKnob(dst, ctrl.Rect.Center().X, ctrl.Rect.Center().Y, knobRadiusSmall, knobAngle(w.persistIdx))
-			w.drawText(dst, "PERS: "+w.PersistLabel(), ctrl.Rect.Center().X-26, ctrl.Rect.Center().Y+knobRadiusSmall+3, fontTiny, pal.labelPrimary)
+	case ControlCapture:
+		capLabel := "CAPT: ARMED"
+		if anomActive {
+			capLabel = "CAPT: GLITCH!"
 		}
-	case ControlNone, ControlChannel, ControlCoupling, ControlGain:
-		// Handled on left panel.
+
+		w.drawPillButton(dst, ctrl.Rect, capLabel, anomActive, color.RGBA{R: 255, G: 195, B: 55, A: 255})
+	case ControlNone, ControlChannel, ControlCoupling, ControlGain, ControlTimebase, ControlPersist, ControlIllum:
+		// Handled elsewhere.
 	}
 }
 
@@ -481,7 +551,14 @@ func (w *Widget) drawChannelButton(dst *ebiten.Image, ctrl BezelControl, summary
 
 	val := channelLastValue(summary, ctrl.Hit.Channel)
 	label := fmt.Sprintf("%s %s", cfg.Label, formatMetric(val, cfg.Unit))
-	w.drawText(dst, label, r.Min.X+18, r.Min.Y+6, fontSmall, color.RGBA{R: 228, G: 236, B: 244, A: 255})
+	size := fontSmall
+
+	if r.Width() < 110 {
+		label = fmt.Sprintf("%s %s", cfg.Label, formatMetric(val, cfg.Unit))
+		size = fontTiny
+	}
+
+	w.drawText(dst, label, r.Min.X+16, r.Min.Y+(r.Height()-size)/2-1, size, color.RGBA{R: 228, G: 236, B: 244, A: 255})
 }
 
 func (w *Widget) drawPillButton(dst *ebiten.Image, r spatial.Rect, label string, active bool, accent color.RGBA) {

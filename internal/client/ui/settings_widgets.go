@@ -21,25 +21,27 @@ func drawAcrylicFaceplateCubby(dst *ebiten.Image, h *HUD, r spatial.Rect, label 
 	vector.FillRect(dst, float32(r.Min.X), float32(r.Min.Y), float32(r.Width()), float32(r.Height()), fill, false)
 
 	// Mini oscilloscope faceplate part inside the bin (with miniature CRT window + knobs!).
-	plate := spatial.NewRect(r.Min.X+14, r.Min.Y+7, r.Width()-28, 32)
+	plateH := min(32.0, max(18.0, r.Height()-26))
+	plate := spatial.NewRect(r.Min.X+12, r.Min.Y+6, max(20.0, r.Width()-24), plateH)
 	vector.FillRect(dst, float32(plate.Min.X), float32(plate.Min.Y), float32(plate.Width()), float32(plate.Height()), swatch, false)
 	vector.StrokeRect(dst, float32(plate.Min.X), float32(plate.Min.Y), float32(plate.Width()), float32(plate.Height()), 1.0, color.RGBA{R: 92, G: 102, B: 114, A: 255}, false)
 
 	// Mini dark sea-teal CRT window + 2 mini dials on the swatch so it looks like a real spare faceplate!
 	crtW := plate.Width() * 0.36
 	crtX := plate.Center().X - crtW/2
-	vector.FillRect(dst, float32(crtX), float32(plate.Min.Y+5), float32(crtW), float32(plate.Height()-10), color.RGBA{R: 16, G: 82, B: 98, A: 255}, false)
-	vector.StrokeRect(dst, float32(crtX), float32(plate.Min.Y+5), float32(crtW), float32(plate.Height()-10), 1.0, color.RGBA{R: 28, G: 32, B: 38, A: 255}, false)
-	vector.FillCircle(dst, float32(plate.Max.X-12), float32(plate.Min.Y+12), 3.5, color.RGBA{R: 165, G: 38, B: 46, A: 255}, true)
+	vector.FillRect(dst, float32(crtX), float32(plate.Min.Y+4), float32(crtW), float32(plate.Height()-8), color.RGBA{R: 16, G: 82, B: 98, A: 255}, false)
+	vector.StrokeRect(dst, float32(crtX), float32(plate.Min.Y+4), float32(crtW), float32(plate.Height()-8), 1.0, color.RGBA{R: 28, G: 32, B: 38, A: 255}, false)
+	vector.FillCircle(dst, float32(plate.Max.X-10), float32(plate.Center().Y), 3.0, color.RGBA{R: 165, G: 38, B: 46, A: 255}, true)
 
 	// Clear polycarbonate window sheen across the front of the cubby.
 	vector.StrokeLine(dst, float32(r.Min.X+6), float32(r.Max.Y-6), float32(r.Min.X+28), float32(r.Min.Y+6), 2.0, color.NRGBA{R: 185, G: 235, B: 255, A: 42}, true)
 	vector.StrokeRect(dst, float32(r.Min.X), float32(r.Min.Y), float32(r.Width()), float32(r.Height()), 1.4, border, false)
 
-	h.drawText(dst, label, r.Min.X+14, r.Min.Y+44, fontSmall, color.RGBA{R: 228, G: 238, B: 248, A: 255})
+	lblY := r.Max.Y - 17
+	h.drawText(dst, label, r.Min.X+12, lblY, fontSmall, color.RGBA{R: 228, G: 238, B: 248, A: 255})
 
 	if selected {
-		vector.FillCircle(dst, float32(r.Max.X-12), float32(r.Min.Y+50), 3.8, color.RGBA{R: 75, G: 245, B: 160, A: 255}, true)
+		vector.FillCircle(dst, float32(r.Max.X-12), float32(lblY+6), 3.8, color.RGBA{R: 75, G: 245, B: 160, A: 255}, true)
 	}
 }
 
@@ -129,6 +131,11 @@ func (h *HUD) drawBottomKeycardAndGuard(dst *ebiten.Image, x, y, w float64) {
 	h.drawGuardedResetBay(dst, spatial.NewRect(rightX, y, rightW, 118))
 }
 
+func (h *HUD) drawCompactBottomKeycardAndGuard(dst *ebiten.Image, x, y, w float64) {
+	h.drawAccessBadgeReaderBay(dst, spatial.NewRect(x, y, w, 112))
+	h.drawGuardedResetBay(dst, spatial.NewRect(x, y+120, w, 112))
+}
+
 func (h *HUD) drawAccessBadgeReaderBay(dst *ebiten.Image, bay spatial.Rect) {
 	vector.FillRect(dst, float32(bay.Min.X), float32(bay.Min.Y), float32(bay.Width()), float32(bay.Height()), color.RGBA{R: 18, G: 23, B: 30, A: 255}, false)
 	vector.StrokeRect(dst, float32(bay.Min.X), float32(bay.Min.Y), float32(bay.Width()), float32(bay.Height()), 1.2, color.RGBA{R: 68, G: 84, B: 104, A: 255}, false)
@@ -158,11 +165,17 @@ func (h *HUD) drawAccessBadgeReaderBay(dst *ebiten.Image, bay spatial.Rect) {
 
 func (h *HUD) drawBadgeCardAndButtons(dst *ebiten.Image, bay spatial.Rect, linked bool) {
 	// Laminated CR80 PVC Lab Security Access Card with lanyard slot, photo silhouette, and barcode.
-	card := spatial.NewRect(bay.Min.X+82, bay.Min.Y+8, bay.Width()-92, 68)
+	cardH := min(68.0, max(54.0, bay.Height()-48))
+	card := spatial.NewRect(bay.Min.X+80, bay.Min.Y+8, max(80.0, bay.Width()-88), cardH)
 	vector.FillRect(dst, float32(card.Min.X), float32(card.Min.Y), float32(card.Width()), float32(card.Height()), color.RGBA{R: 226, G: 234, B: 242, A: 255}, false)
 
 	hdrCol := color.RGBA{R: 42, G: 84, B: 126, A: 255}
-	badgeID := "BADGE: LOCAL GUEST (OFFLINE)"
+
+	badgeID := "BADGE: LOCAL GUEST"
+	if card.Width() > 260 {
+		badgeID = "BADGE: LOCAL GUEST (OFFLINE)"
+	}
+
 	tapLabel := "TAP ID BADGE"
 
 	if linked {
@@ -171,28 +184,34 @@ func (h *HUD) drawBadgeCardAndButtons(dst *ebiten.Image, bay spatial.Rect, linke
 		tapLabel = "UNLINK BADGE"
 	}
 
-	vector.FillRect(dst, float32(card.Min.X), float32(card.Min.Y), float32(card.Width()), 18, hdrCol, false)
+	vector.FillRect(dst, float32(card.Min.X), float32(card.Min.Y), float32(card.Width()), 16, hdrCol, false)
 	// Lanyard punch slot at top center of badge.
 	vector.FillRect(dst, float32(card.Center().X-14), float32(card.Min.Y+3), 28, 4, color.RGBA{R: 22, G: 28, B: 36, A: 255}, false)
 
 	// Engineer portrait box on left of badge.
-	vector.FillRect(dst, float32(card.Min.X+8), float32(card.Min.Y+24), 32, 36, color.RGBA{R: 182, G: 196, B: 212, A: 255}, false)
-	vector.FillCircle(dst, float32(card.Min.X+24), float32(card.Min.Y+35), 6.5, color.RGBA{R: 58, G: 70, B: 86, A: 255}, true)
-	vector.FillRect(dst, float32(card.Min.X+14), float32(card.Min.Y+44), 20, 14, color.RGBA{R: 58, G: 70, B: 86, A: 255}, false)
+	vector.FillRect(dst, float32(card.Min.X+8), float32(card.Min.Y+22), 30, 34, color.RGBA{R: 182, G: 196, B: 212, A: 255}, false)
+	vector.FillCircle(dst, float32(card.Min.X+23), float32(card.Min.Y+33), 6.0, color.RGBA{R: 58, G: 70, B: 86, A: 255}, true)
+	vector.FillRect(dst, float32(card.Min.X+14), float32(card.Min.Y+41), 18, 13, color.RGBA{R: 58, G: 70, B: 86, A: 255}, false)
 
-	h.drawText(dst, badgeID, card.Min.X+48, card.Min.Y+24, fontSmall, color.RGBA{R: 22, G: 28, B: 38, A: 255})
-	h.drawText(dst, "SEAL: "+h.settings.lastSaveStatus, card.Min.X+48, card.Min.Y+42, fontSmall, color.RGBA{R: 68, G: 82, B: 98, A: 255})
+	lblSize := fontSmall
+	if card.Width() < 260 {
+		lblSize = 10.5
+	}
 
-	btnY := bay.Min.Y + 82
-	btnW := max(0, (bay.Width()-98)/2)
+	h.drawText(dst, badgeID, card.Min.X+44, card.Min.Y+22, lblSize, color.RGBA{R: 22, G: 28, B: 38, A: 255})
+	h.drawText(dst, "SEAL: "+h.settings.lastSaveStatus, card.Min.X+44, card.Min.Y+39, lblSize, color.RGBA{R: 68, G: 82, B: 98, A: 255})
+
+	btnY := bay.Max.Y - 34
+	btnH := 26.0
+	btnW := max(0, (bay.Width()-96)/2)
 	h.drawButton(dst, Button{
-		Rect:   spatial.NewRect(bay.Min.X+82, btnY, btnW, 28),
+		Rect:   spatial.NewRect(bay.Min.X+80, btnY, btnW, btnH),
 		Label:  tapLabel,
 		Fill:   color.RGBA{R: 24, G: 58, B: 48, A: 255},
 		Border: color.RGBA{R: 80, G: 215, B: 155, A: 255},
 	})
 	h.drawButton(dst, Button{
-		Rect:   spatial.NewRect(bay.Min.X+90+btnW, btnY, btnW, 28),
+		Rect:   spatial.NewRect(bay.Min.X+88+btnW, btnY, btnW, btnH),
 		Label:  "SAVE NOW",
 		Fill:   color.RGBA{R: 28, G: 48, B: 68, A: 255},
 		Border: color.RGBA{R: 95, G: 185, B: 245, A: 255},
