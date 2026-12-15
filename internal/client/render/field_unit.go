@@ -242,9 +242,9 @@ func (v *Viewport) drawFieldUmbilicalTether(
 	ctrlX := (x0 + targetX) * 0.5
 	ctrlY := max(y0, targetY) + 26
 
-	drawQuadCurve(dst, x0+2, y0+3, ctrlX+2, ctrlY+3, targetX-4, targetY+3, 16, 4.4, color.NRGBA{R: 0, G: 0, B: 0, A: 95})
-	drawQuadCurve(dst, x0, y0, ctrlX, ctrlY, targetX-5, targetY, 16, 3.6, sheath)
-	drawQuadCurve(dst, x0, y0-0.6, ctrlX, ctrlY-0.6, targetX-5, targetY-0.6, 16, 1.1, highlight)
+	v.drawQuadCurve(dst, x0+2, y0+3, ctrlX+2, ctrlY+3, targetX-4, targetY+3, 4.4, color.NRGBA{R: 0, G: 0, B: 0, A: 95})
+	v.drawQuadCurve(dst, x0, y0, ctrlX, ctrlY, targetX-5, targetY, 3.6, sheath)
+	v.drawQuadCurve(dst, x0, y0-0.6, ctrlX, ctrlY-0.6, targetX-5, targetY-0.6, 1.1, highlight)
 
 	// Traveling telemetry pulse pip along the umbilical when link is alive.
 	if vitals.LinkAlive {

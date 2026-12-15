@@ -102,8 +102,8 @@ func (v *Viewport) drawDMMBenchProp(dst *ebiten.Image, mat, board spatial.Rect, 
 		}
 	}
 
-	drawGroundedLead(dst, redX, jackY+3, targetRedX, targetRedY, color.RGBA{R: 204, G: 52, B: 56, A: 240}, color.RGBA{R: 245, G: 145, B: 145, A: 165})
-	drawGroundedLead(dst, blkX, jackY+3, targetBlkX, targetBlkY, color.RGBA{R: 28, G: 32, B: 38, A: 240}, color.RGBA{R: 118, G: 130, B: 146, A: 180})
+	v.drawGroundedLead(dst, redX, jackY+3, targetRedX, targetRedY, color.RGBA{R: 204, G: 52, B: 56, A: 240}, color.RGBA{R: 245, G: 145, B: 145, A: 165})
+	v.drawGroundedLead(dst, blkX, jackY+3, targetBlkX, targetBlkY, color.RGBA{R: 28, G: 32, B: 38, A: 240}, color.RGBA{R: 118, G: 130, B: 146, A: 180})
 }
 
 func (v *Viewport) drawSolderingBayProp(dst *ebiten.Image, mat spatial.Rect, inUse bool) {
@@ -201,7 +201,7 @@ func (v *Viewport) drawScopeProbeClip(dst *ebiten.Image, mat, board spatial.Rect
 	}
 
 	// Grey 10x coaxial oscilloscope probe cable sweeping up from the lower OSC-457b bay.
-	drawGroundedLead(dst, sx, sy, tx+4, ty+10, color.RGBA{R: 88, G: 96, B: 108, A: 245}, color.RGBA{R: 168, G: 178, B: 192, A: 190})
+	v.drawGroundedLead(dst, sx, sy, tx+4, ty+10, color.RGBA{R: 88, G: 96, B: 108, A: 245}, color.RGBA{R: 168, G: 178, B: 192, A: 190})
 
 	// 10x spring-hook grabber body + yellow channel-ring collar clipped onto the board.
 	vector.FillRect(dst, float32(tx-2), float32(ty-2), 8, 14, color.RGBA{R: 48, G: 54, B: 64, A: 255}, false)

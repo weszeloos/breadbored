@@ -3,17 +3,15 @@
 package ui
 
 import (
-	"bytes"
 	"fmt"
 	"image/color"
 
-	"github.com/hajimehoshi/ebiten/v2/text/v2"
 	"github.com/weszeloos/breadbored/internal/catalog"
+	"github.com/weszeloos/breadbored/internal/client/fontcache"
 	"github.com/weszeloos/breadbored/internal/currency"
 	"github.com/weszeloos/breadbored/internal/session"
 	"github.com/weszeloos/spork/pkg/unit"
 	"github.com/weszeloos/sprocketry/pkg/spatial"
-	"golang.org/x/image/font/gofont/gomono"
 )
 
 // Tab identifies the active workbench drawer panel.
@@ -54,7 +52,8 @@ type Layout struct {
 // HUD manages active drawer tab state, embedded font source, hit-testing, and rendering.
 type HUD struct {
 	activeTab     Tab
-	faceSrc       *text.GoTextFaceSource
+	fonts         *fontcache.Cache
+	btnBuf        []Button
 	settings      *SettingsModal
 	logisticsOpen bool
 	partsScroll   int
@@ -145,11 +144,10 @@ const (
 
 // NewHUD constructs a workbench HUD with an embedded Go Mono font source.
 func NewHUD() *HUD {
-	src, _ := text.NewGoTextFaceSource(bytes.NewReader(gomono.TTF))
-
 	return &HUD{
 		activeTab: TabWorkshop,
-		faceSrc:   src,
+		fonts:     fontcache.New(),
+		btnBuf:    make([]Button, 0, 24),
 		settings:  NewSettingsModal(),
 	}
 }
@@ -274,12 +272,14 @@ func (h *HUD) Buttons(sess *session.Session, lay Layout) []Button {
 		return nil
 	}
 
-	btns := make([]Button, 0, 20)
+	clear(h.btnBuf)
+	btns := h.btnBuf[:0]
 	btns = append(btns, topBarButtons(sess, lay)...)
 
 	if lay.Portrait {
 		btns = append(btns, h.portraitNavButtons(sess, lay.BottomBar)...)
 		btns = append(btns, h.portraitDeckButtons(sess, lay)...)
+		h.btnBuf = btns
 
 		return btns
 	}
@@ -302,6 +302,8 @@ func (h *HUD) Buttons(sess *session.Session, lay Layout) []Button {
 	case TabBookshelf:
 		// Bookshelf monographs are informational in Phase 1.
 	}
+
+	h.btnBuf = btns
 
 	return btns
 }
@@ -723,19 +725,21 @@ func compactCRD(q unit.Quantity) string {
 	return unit.FormatSI(q, "", 1)
 }
 
+//nolint:gochecknoglobals // Immutable short display name lookup table.
+var shortPartNames = map[string]string{
+	"xtal_osc":             "Quartz Osc",
+	"ldo_rail":             "LDO Rail",
+	"heatsink_fin":         "Heatsink",
+	"uart_fifo":            "UART Bus",
+	"ptc_polyfuse":         "PTC Fuse",
+	"spi_dma_ring":         "SPI+DMA",
+	"pid_dvfs_loop":        "PID/DVFS",
+	"rf_burst_transceiver": "RF Burst",
+	"asic_tile_cluster":    "ASIC Tile",
+}
+
 func shortPartName(partID, fallback string) string {
-	names := map[string]string{
-		"xtal_osc":             "Quartz Osc",
-		"ldo_rail":             "LDO Rail",
-		"heatsink_fin":         "Heatsink",
-		"uart_fifo":            "UART Bus",
-		"ptc_polyfuse":         "PTC Fuse",
-		"spi_dma_ring":         "SPI+DMA",
-		"pid_dvfs_loop":        "PID/DVFS",
-		"rf_burst_transceiver": "RF Burst",
-		"asic_tile_cluster":    "ASIC Tile",
-	}
-	if s, ok := names[partID]; ok {
+	if s, ok := shortPartNames[partID]; ok {
 		return s
 	}
 

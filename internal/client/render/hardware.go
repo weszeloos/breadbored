@@ -101,17 +101,52 @@ func (v *Viewport) drawBoardSpaceBadge(dst *ebiten.Image, sess *session.Session,
 	v.drawLabel(dst, tag, board.Max.X-118, board.Min.Y-14, 8.2, col)
 }
 
+const boardCachePad = 16
+
+func (v *Viewport) ensureBoardCache(board spatial.Rect, ep catalog.EpochBit) *ebiten.Image {
+	w := max(1, int(math.Ceil(board.Width()))+boardCachePad*2)
+	h := max(1, int(math.Ceil(board.Height()))+boardCachePad*2)
+	key := boardCacheKey{w: w, h: h, epoch: ep}
+
+	if v.boardBuf != nil && v.boardKey == key {
+		return v.boardBuf
+	}
+
+	if v.boardBuf != nil {
+		v.boardBuf.Deallocate()
+	}
+
+	v.boardBuf = ebiten.NewImage(w, h)
+	v.boardKey = key
+
+	localBoard := spatial.NewRect(boardCachePad, boardCachePad, board.Width(), board.Height())
+
+	if ep == catalog.Bit0Breadboard {
+		bw, bh := localBoard.Width(), localBoard.Height()
+
+		vector.FillRect(v.boardBuf, float32(localBoard.Min.X+5), float32(localBoard.Min.Y+6), float32(bw), float32(bh), color.NRGBA{R: 0, G: 0, B: 0, A: 140}, false)
+		vector.FillRect(v.boardBuf, float32(localBoard.Min.X), float32(localBoard.Min.Y), float32(bw), float32(bh), color.RGBA{R: 230, G: 226, B: 214, A: 255}, false)
+		vector.StrokeRect(v.boardBuf, float32(localBoard.Min.X), float32(localBoard.Min.Y), float32(bw), float32(bh), 1.6, color.RGBA{R: 162, G: 158, B: 146, A: 255}, false)
+
+		drawBreadboardRails(v.boardBuf, localBoard)
+		drawBreadboardTrenchAndHoles(v.boardBuf, localBoard)
+
+		return v.boardBuf
+	}
+
+	v.drawStaticMultiLayerPCB(v.boardBuf, localBoard, ep)
+
+	return v.boardBuf
+}
+
 func (v *Viewport) drawRev0Breadboard(dst *ebiten.Image, sess *session.Session, bounds spatial.Rect) {
 	board := boardRectFor(bounds, catalog.Bit0Breadboard)
-	bw, bh := board.Width(), board.Height()
+	cached := v.ensureBoardCache(board, catalog.Bit0Breadboard)
 
-	// Cast shadow + warm off-white ABS breadboard chassis.
-	vector.FillRect(dst, float32(board.Min.X+5), float32(board.Min.Y+6), float32(bw), float32(bh), color.NRGBA{R: 0, G: 0, B: 0, A: 140}, false)
-	vector.FillRect(dst, float32(board.Min.X), float32(board.Min.Y), float32(bw), float32(bh), color.RGBA{R: 230, G: 226, B: 214, A: 255}, false)
-	vector.StrokeRect(dst, float32(board.Min.X), float32(board.Min.Y), float32(bw), float32(bh), 1.6, color.RGBA{R: 162, G: 158, B: 146, A: 255}, false)
+	var op ebiten.DrawImageOptions
+	op.GeoM.Translate(board.Min.X-boardCachePad, board.Min.Y-boardCachePad)
+	dst.DrawImage(cached, &op)
 
-	drawBreadboardRails(dst, board)
-	drawBreadboardTrenchAndHoles(dst, board)
 	v.drawBreadboardParts(dst, sess, board)
 }
 
@@ -209,7 +244,7 @@ func (v *Viewport) drawBreadboardParts(dst *ebiten.Image, sess *session.Session,
 	}
 
 	if rack.Count("uart_fifo") > 0 {
-		drawUARTJumpersAndLEDs(dst, board, center, v.clockPhase)
+		v.drawUARTJumpersAndLEDs(dst, board, center, v.clockPhase)
 	}
 
 	// Clock-synced heartbeat LED on the left breadboard column.
@@ -317,9 +352,9 @@ func drawAluminumHeatsink(dst *ebiten.Image, cx, cy float64, fins int) {
 	}
 }
 
-func drawUARTJumpersAndLEDs(dst *ebiten.Image, board spatial.Rect, center spatial.Vec2, clkPhase float64) {
-	drawCurvedJumperArc(dst, center.X+28, center.Y+16, board.Max.X-42, center.Y+32, -12, color.RGBA{R: 235, G: 185, B: 42, A: 255})
-	drawCurvedJumperArc(dst, center.X+28, center.Y+24, board.Max.X-28, center.Y+32, 12, color.RGBA{R: 54, G: 195, B: 120, A: 255})
+func (v *Viewport) drawUARTJumpersAndLEDs(dst *ebiten.Image, board spatial.Rect, center spatial.Vec2, clkPhase float64) {
+	v.drawCurvedJumperArc(dst, center.X+28, center.Y+16, board.Max.X-42, center.Y+32, -12, color.RGBA{R: 235, G: 185, B: 42, A: 255})
+	v.drawCurvedJumperArc(dst, center.X+28, center.Y+24, board.Max.X-28, center.Y+32, 12, color.RGBA{R: 54, G: 195, B: 120, A: 255})
 
 	txBright := uint8(110 + 145*max(0, math.Sin(clkPhase*1.7)))
 	rxBright := uint8(110 + 145*max(0, math.Cos(clkPhase*1.4)))
@@ -328,13 +363,13 @@ func drawUARTJumpersAndLEDs(dst *ebiten.Image, board spatial.Rect, center spatia
 	vector.FillCircle(dst, float32(board.Max.X-28), float32(center.Y+32), 3.2, color.RGBA{R: 50, G: rxBright, B: 235, A: 255}, true)
 }
 
-func drawCurvedJumperArc(dst *ebiten.Image, x0, y0, x1, y1, archY float64, col color.RGBA) {
+func (v *Viewport) drawCurvedJumperArc(dst *ebiten.Image, x0, y0, x1, y1, archY float64, col color.RGBA) {
 	midX := (x0 + x1) * 0.5
 	midY := (y0+y1)*0.5 + archY
 
 	// Soft jumper shadow on breadboard + smooth quadratic arc.
-	drawQuadCurve(dst, x0+1, y0+2, midX+1, midY+2, x1+1, y1+2, 10, 2.4, color.NRGBA{R: 0, G: 0, B: 0, A: 55})
-	drawQuadCurve(dst, x0, y0, midX, midY, x1, y1, 10, 2.1, col)
+	v.drawQuadCurve(dst, x0+1, y0+2, midX+1, midY+2, x1+1, y1+2, 2.4, color.NRGBA{R: 0, G: 0, B: 0, A: 55})
+	v.drawQuadCurve(dst, x0, y0, midX, midY, x1, y1, 2.1, col)
 	vector.FillCircle(dst, float32(x0), float32(y0), 2.0, color.RGBA{R: 186, G: 194, B: 204, A: 255}, true)
 	vector.FillCircle(dst, float32(x1), float32(y1), 2.0, color.RGBA{R: 186, G: 194, B: 204, A: 255}, true)
 }

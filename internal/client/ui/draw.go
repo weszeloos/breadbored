@@ -5,7 +5,6 @@ import (
 	"image/color"
 
 	"github.com/hajimehoshi/ebiten/v2"
-	"github.com/hajimehoshi/ebiten/v2/text/v2"
 	"github.com/hajimehoshi/ebiten/v2/vector"
 	"github.com/weszeloos/breadbored/internal/currency"
 	"github.com/weszeloos/breadbored/internal/session"
@@ -178,18 +177,5 @@ func (h *HUD) drawBookshelfList(dst *ebiten.Image, sess *session.Session, x, y f
 }
 
 func (h *HUD) drawText(dst *ebiten.Image, s string, x, y, size float64, col color.RGBA) {
-	if h.faceSrc == nil {
-		return
-	}
-
-	op := &text.DrawOptions{}
-	op.GeoM.Translate(x, y)
-	op.ColorScale.ScaleWithColor(col)
-
-	face := &text.GoTextFace{
-		Source: h.faceSrc,
-		Size:   size,
-	}
-
-	text.Draw(dst, s, face, op)
+	h.fonts.Draw(dst, s, x, y, size, col)
 }

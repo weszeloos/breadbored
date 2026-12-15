@@ -6,7 +6,6 @@ import (
 	"math"
 
 	"github.com/hajimehoshi/ebiten/v2"
-	"github.com/hajimehoshi/ebiten/v2/text/v2"
 	"github.com/hajimehoshi/ebiten/v2/vector"
 	"github.com/weszeloos/breadbored/internal/diagnostics"
 	"github.com/weszeloos/spork/pkg/ring"
@@ -131,13 +130,36 @@ func (w *Widget) drawCRT(dst *ebiten.Image, bench *diagnostics.Bench, crtRect sp
 	}
 }
 
+func (w *Widget) ensureGraticuleLayer(cw, ch int) *ebiten.Image {
+	key := gratCacheKey{
+		w:          cw,
+		h:          ch,
+		theme:      w.theme,
+		illumIdx:   w.illumIdx,
+		persistIdx: w.persistIdx,
+	}
+
+	if w.gratBuf != nil && w.gratKey == key {
+		return w.gratBuf
+	}
+
+	if w.gratBuf != nil {
+		w.gratBuf.Deallocate()
+	}
+
+	w.gratBuf = ebiten.NewImage(cw, ch)
+	w.gratBuf.Fill(w.litScreenColor())
+	w.drawGraticule(w.gratBuf, spatial.NewRect(0, 0, float64(cw), float64(ch)))
+	w.gratKey = key
+
+	return w.gratBuf
+}
+
 func (w *Widget) updateCRTBuffer(bench *diagnostics.Bench, cw, ch int) {
-	// Cleanly fill the CRT glass each frame; phosphor afterglow fade is computed analytically
-	// along the sweeping electron beam so trails fade smoothly without stepped dot ghosts.
-	w.crtBuf.Fill(w.litScreenColor())
+	// Blit pre-rendered CRT glass + etched graticule layer in one DrawImage call.
+	w.crtBuf.DrawImage(w.ensureGraticuleLayer(cw, ch), nil)
 
 	localBounds := spatial.NewRect(0, 0, float64(cw), float64(ch))
-	w.drawGraticule(w.crtBuf, localBounds)
 
 	if !w.acCoupled && w.channels[ChThermal].Enabled {
 		w.drawThermalCursors(w.crtBuf, localBounds)
@@ -213,6 +235,11 @@ func (w *Widget) drawChannelTrace(dst *ebiten.Image, bench *diagnostics.Bench, c
 	bestBeamDist := 2.0
 	traceCol := w.channelColor(cfg)
 
+	w.outerVerts = w.outerVerts[:0]
+	w.outerInds = w.outerInds[:0]
+	w.coreVerts = w.coreVerts[:0]
+	w.coreInds = w.coreInds[:0]
+
 	for i := range n {
 		tx := float64(i) / float64(n-1)
 		x := float32(bounds.Min.X + tx*bounds.Width())
@@ -227,12 +254,14 @@ func (w *Widget) drawChannelTrace(dst *ebiten.Image, bench *diagnostics.Bench, c
 		}
 
 		if i > 0 {
-			w.drawTraceSegment(dst, prevX, prevY, x, y, tx, traceCol)
+			w.appendTraceSegment(prevX, prevY, x, y, tx, traceCol)
 		}
 
 		prevX = x
 		prevY = y
 	}
+
+	w.flushTraceQuads(dst)
 
 	if w.theme != ThemeDigitalDSO {
 		w.drawBeamHead(dst, beamX, beamY, traceCol)
@@ -251,9 +280,70 @@ func (w *Widget) sampleDisplayY(rawY float32, ch Channel, midY float32, gainMul 
 	return rawY
 }
 
-func (w *Widget) drawTraceSegment(dst *ebiten.Image, x1, y1, x2, y2 float32, tx float64, traceCol color.RGBA) {
+const (
+	invByte255          = 1.0 / 255.0
+	quadHalfFactor      = 0.5
+	dsoTraceWidth       = 1.8
+	minSegLengthSq      = 1e-6
+	maxBatchVertexCount = 65500
+)
+
+func (w *Widget) ensureWhitePixel() *ebiten.Image {
+	if w.whitePixel == nil {
+		w.whitePixel = ebiten.NewImage(1, 1)
+		w.whitePixel.Fill(color.White)
+	}
+
+	return w.whitePixel
+}
+
+func appendLineQuad(
+	verts []ebiten.Vertex,
+	inds []uint16,
+	x1, y1, x2, y2, width float32,
+	r, g, b, a float32,
+) ([]ebiten.Vertex, []uint16) {
+	if len(verts) >= maxBatchVertexCount || a <= 0 {
+		return verts, inds
+	}
+
+	dx := x2 - x1
+	dy := y2 - y1
+	lenSq := dx*dx + dy*dy
+
+	if lenSq < minSegLengthSq {
+		return verts, inds
+	}
+
+	invLen := float32(1.0 / math.Sqrt(float64(lenSq)))
+	halfW := width * quadHalfFactor
+	nx := -dy * invLen * halfW
+	ny := dx * invLen * halfW
+
+	// Premultiplied alpha for Ebitengine DrawTriangles.
+	pr, pg, pb := r*a, g*a, b*a
+	//nolint:gosec // Bounded by maxBatchVertexCount < math.MaxUint16.
+	base := uint16(len(verts))
+
+	verts = append(verts,
+		ebiten.Vertex{DstX: x1 + nx, DstY: y1 + ny, SrcX: 0, SrcY: 0, ColorR: pr, ColorG: pg, ColorB: pb, ColorA: a},
+		ebiten.Vertex{DstX: x1 - nx, DstY: y1 - ny, SrcX: 0, SrcY: 0, ColorR: pr, ColorG: pg, ColorB: pb, ColorA: a},
+		ebiten.Vertex{DstX: x2 - nx, DstY: y2 - ny, SrcX: 0, SrcY: 0, ColorR: pr, ColorG: pg, ColorB: pb, ColorA: a},
+		ebiten.Vertex{DstX: x2 + nx, DstY: y2 + ny, SrcX: 0, SrcY: 0, ColorR: pr, ColorG: pg, ColorB: pb, ColorA: a},
+	)
+	inds = append(inds, base, base+1, base+2, base, base+2, base+3)
+
+	return verts, inds
+}
+
+func (w *Widget) appendTraceSegment(x1, y1, x2, y2 float32, tx float64, traceCol color.RGBA) {
+	rf := float32(traceCol.R) * invByte255
+	gf := float32(traceCol.G) * invByte255
+	bf := float32(traceCol.B) * invByte255
+
 	if w.theme == ThemeDigitalDSO {
-		vector.StrokeLine(dst, x1, y1, x2, y2, 1.8, traceCol, true)
+		af := float32(traceCol.A) * invByte255
+		w.outerVerts, w.outerInds = appendLineQuad(w.outerVerts, w.outerInds, x1, y1, x2, y2, dsoTraceWidth, rf, gf, bf, af)
 
 		return
 	}
@@ -263,19 +353,33 @@ func (w *Widget) drawTraceSegment(dst *ebiten.Image, x1, y1, x2, y2 float32, tx 
 	floorAlpha := [optionCount3]float64{0.04, 0.12, 0.24}[w.persistIdx]
 	intensity := floorAlpha + (1.0-floorAlpha)*math.Exp(-age*decayRate)
 
-	outerA := scaleByte(230, intensity)
-	coreA := scaleByte(255, intensity*intensity*intensity)
+	outerA := float32(scaleByte(230, intensity)) * invByte255
+	coreA := float32(scaleByte(255, intensity*intensity*intensity)) * invByte255
 
-	outerGlow := color.NRGBA{R: traceCol.R, G: traceCol.G, B: traceCol.B, A: outerA}
-	hotCore := color.NRGBA{
-		R: traceCol.R/3 + 170,
-		G: traceCol.G/3 + 170,
-		B: traceCol.B/3 + 170,
-		A: coreA,
+	w.outerVerts, w.outerInds = appendLineQuad(
+		w.outerVerts, w.outerInds, x1, y1, x2, y2, traceStrokeWidth*1.85, rf, gf, bf, outerA,
+	)
+
+	coreR := float32(traceCol.R/3+170) * invByte255
+	coreG := float32(traceCol.G/3+170) * invByte255
+	coreB := float32(traceCol.B/3+170) * invByte255
+
+	w.coreVerts, w.coreInds = appendLineQuad(
+		w.coreVerts, w.coreInds, x1, y1, x2, y2, traceStrokeWidth*0.75, coreR, coreG, coreB, coreA,
+	)
+}
+
+func (w *Widget) flushTraceQuads(dst *ebiten.Image) {
+	px := w.ensureWhitePixel()
+	opts := &ebiten.DrawTrianglesOptions{AntiAlias: true}
+
+	if len(w.outerInds) > 0 {
+		dst.DrawTriangles(w.outerVerts, w.outerInds, px, opts)
 	}
 
-	vector.StrokeLine(dst, x1, y1, x2, y2, traceStrokeWidth*1.85, outerGlow, true)
-	vector.StrokeLine(dst, x1, y1, x2, y2, traceStrokeWidth*0.75, hotCore, true)
+	if len(w.coreInds) > 0 {
+		dst.DrawTriangles(w.coreVerts, w.coreInds, px, opts)
+	}
 }
 
 func (w *Widget) drawBeamHead(dst *ebiten.Image, x, y float32, traceCol color.RGBA) {
@@ -378,7 +482,7 @@ func (w *Widget) drawLeftPanel(dst *ebiten.Image, bench *diagnostics.Bench, left
 
 	summary := bench.Summary()
 
-	for _, ctrl := range leftPanelControls(left) {
+	for _, ctrl := range w.cachedLeftControls(left) {
 		w.drawLeftPanelControl(dst, left, ctrl, summary, compact)
 	}
 
@@ -470,7 +574,7 @@ func (w *Widget) drawRightPanel(dst *ebiten.Image, bench *diagnostics.Bench, rig
 		dialR = 16.0
 	}
 
-	for _, ctrl := range rightPanelControls(right) {
+	for _, ctrl := range w.cachedRightControls(right) {
 		w.drawRightPanelControl(dst, ctrl, dialR, anomActive)
 	}
 }
@@ -590,6 +694,10 @@ func (w *Widget) ensureCRTResources(cw, ch int) {
 	}
 
 	if w.crtBuf == nil || w.crtW != cw || w.crtH != ch {
+		if w.crtBuf != nil {
+			w.crtBuf.Deallocate()
+		}
+
 		w.crtBuf = ebiten.NewImage(cw, ch)
 		w.crtBuf.Fill(w.screenBaseColor())
 		w.crtW = cw
@@ -729,15 +837,7 @@ func (w *Widget) drawGraticule(dst *ebiten.Image, b spatial.Rect) {
 }
 
 func (w *Widget) drawText(dst *ebiten.Image, s string, x, y, size float64, col color.RGBA) {
-	if w.faceSrc == nil {
-		return
-	}
-
-	op := &text.DrawOptions{}
-	op.GeoM.Translate(x, y)
-	op.ColorScale.ScaleWithColor(col)
-
-	text.Draw(dst, s, &text.GoTextFace{Source: w.faceSrc, Size: size}, op)
+	w.fonts.Draw(dst, s, x, y, size, col)
 }
 
 func (w *Widget) timebaseSampleLimit() int {

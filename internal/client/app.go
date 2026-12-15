@@ -43,6 +43,7 @@ type App struct {
 	shouldExit         bool
 	width              int
 	height             int
+	layout             ui.Layout
 }
 
 const (
@@ -91,6 +92,7 @@ func NewApp(sess *session.Session) (*App, error) {
 		touchIDs: make([]ebiten.TouchID, 0, 4),
 		width:    DefaultWidth,
 		height:   DefaultHeight,
+		layout:   ui.ComputeLayout(DefaultWidth, DefaultHeight),
 	}, nil
 }
 
@@ -171,7 +173,7 @@ func (a *App) HandleTap(pt spatial.Vec2) ui.HitResult {
 		return ui.HitResult{Kind: ui.HitNone}
 	}
 
-	lay := ui.ComputeLayout(float64(a.width), float64(a.height))
+	lay := a.layout
 	if a.tryHandleScopeTap(pt, lay) {
 		return ui.HitResult{Kind: ui.HitNone}
 	}
@@ -271,7 +273,7 @@ func (a *App) pollWheelScroll() {
 		return
 	}
 
-	lay := ui.ComputeLayout(float64(a.width), float64(a.height))
+	lay := a.layout
 	if !lay.Portrait || a.hud.ActiveTab() != ui.TabWorkshop || a.hud.LogisticsOpen() {
 		return
 	}
@@ -351,7 +353,7 @@ func (a *App) Draw(screen *ebiten.Image) {
 
 	screen.Fill(color.RGBA{R: 10, G: 12, B: 17, A: 255})
 
-	lay := ui.ComputeLayout(float64(a.width), float64(a.height))
+	lay := a.layout
 	a.drawBenchAndScope(screen, lay)
 	a.hud.Draw(screen, a.sess, lay)
 	a.scenes.Draw(screen)
@@ -399,6 +401,7 @@ func (a *App) Layout(outsideWidth, outsideHeight int) (int, int) {
 	if outsideWidth > 0 && outsideHeight > 0 && (outsideWidth != a.width || outsideHeight != a.height) {
 		a.width = outsideWidth
 		a.height = outsideHeight
+		a.layout = ui.ComputeLayout(float64(outsideWidth), float64(outsideHeight))
 		a.vp.Resize(float64(outsideWidth), float64(outsideHeight))
 	}
 
@@ -435,7 +438,7 @@ func (a *App) scopeRectFor(lay ui.Layout) spatial.Rect {
 }
 
 func (a *App) pollPointerTaps() {
-	lay := ui.ComputeLayout(float64(a.width), float64(a.height))
+	lay := a.layout
 	a.pollDeckGestures(lay)
 }
 

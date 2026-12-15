@@ -5,17 +5,15 @@
 package scope
 
 import (
-	"bytes"
 	_ "embed"
 	"image/color"
 	"math"
 
 	"github.com/hajimehoshi/ebiten/v2"
-	"github.com/hajimehoshi/ebiten/v2/text/v2"
+	"github.com/weszeloos/breadbored/internal/client/fontcache"
 	"github.com/weszeloos/breadbored/internal/physics"
 	"github.com/weszeloos/sprocketry/pkg/ebitkit/plot"
 	"github.com/weszeloos/sprocketry/pkg/spatial"
-	"golang.org/x/image/font/gofont/gomono"
 )
 
 //go:embed crt.kage
@@ -63,16 +61,35 @@ type panelRegions struct {
 	right spatial.Rect
 }
 
+type gratCacheKey struct {
+	w          int
+	h          int
+	theme      DisplayTheme
+	illumIdx   int
+	persistIdx int
+}
+
 // Widget renders live multi-channel phosphor traces over an etched 5:4 CRT graticule
 // flanked by left vertical/channel controls and right horizontal/trigger controls.
 type Widget struct {
 	plotter     *plot.Plotter
 	channels    [channelCount]ChannelConfig
-	faceSrc     *text.GoTextFaceSource
+	fonts       *fontcache.Cache
 	shader      *ebiten.Shader
 	crtBuf      *ebiten.Image
 	crtW        int
 	crtH        int
+	gratBuf     *ebiten.Image
+	gratKey     gratCacheKey
+	whitePixel  *ebiten.Image
+	outerVerts  []ebiten.Vertex
+	outerInds   []uint16
+	coreVerts   []ebiten.Vertex
+	coreInds    []uint16
+	leftRect    spatial.Rect
+	leftCtrls   []BezelControl
+	rightRect   spatial.Rect
+	rightCtrls  []BezelControl
 	timebaseIdx int
 	persistIdx  int
 	gainIdx     int
@@ -190,11 +207,9 @@ const (
 
 // NewWidget constructs a vintage 5:4 center-CRT 4-channel oscilloscope Widget.
 func NewWidget() *Widget {
-	faceSrc, _ := text.NewGoTextFaceSource(bytes.NewReader(gomono.TTF))
-
 	return &Widget{
 		plotter:     plot.New(defaultSampleCap),
-		faceSrc:     faceSrc,
+		fonts:       fontcache.New(),
 		timebaseIdx: 1, // 100ms/DIV
 		persistIdx:  0, // FAST
 		gainIdx:     1, // 1x calibrated vertical scale
@@ -462,17 +477,35 @@ func (w *Widget) Channels() [channelCount]ChannelConfig {
 	return w.channels
 }
 
+func (w *Widget) cachedLeftControls(left spatial.Rect) []BezelControl {
+	if w.leftCtrls == nil || w.leftRect != left {
+		w.leftRect = left
+		w.leftCtrls = leftPanelControls(left)
+	}
+
+	return w.leftCtrls
+}
+
+func (w *Widget) cachedRightControls(right spatial.Rect) []BezelControl {
+	if w.rightCtrls == nil || w.rightRect != right {
+		w.rightRect = right
+		w.rightCtrls = rightPanelControls(right)
+	}
+
+	return w.rightCtrls
+}
+
 // Controls returns all clickable front-panel controls for bounds.
 func (w *Widget) Controls(bounds spatial.Rect) []BezelControl {
 	reg := splitPanels(bounds)
 	out := make([]BezelControl, 0, 10)
 
 	if reg.left.Width() > 40 {
-		out = append(out, leftPanelControls(reg.left)...)
+		out = append(out, w.cachedLeftControls(reg.left)...)
 	}
 
 	if reg.right.Width() > 40 {
-		out = append(out, rightPanelControls(reg.right)...)
+		out = append(out, w.cachedRightControls(reg.right)...)
 	}
 
 	return out

@@ -18,6 +18,25 @@ func (v *Viewport) drawMultiLayerPCB(dst *ebiten.Image, sess *session.Session, b
 	pcb := boardRectFor(bounds, ep)
 	center := pcb.Center()
 
+	cached := v.ensureBoardCache(pcb, ep)
+
+	var op ebiten.DrawImageOptions
+	op.GeoM.Translate(pcb.Min.X-boardCachePad, pcb.Min.Y-boardCachePad)
+	dst.DrawImage(cached, &op)
+
+	if sess.Rack().Count("ptc_polyfuse") > 0 {
+		drawPolyfuseSMD(dst, pcb.Max.X-52, pcb.Min.Y+24)
+	}
+
+	v.drawEpochDynamicDetails(dst, sess, pcb, ep)
+	v.drawSiliconPackage(dst, center, sess.Equilibrium(), theme, ep)
+	v.drawPCBHeartbeatLED(dst, pcb.Min.X+26, pcb.Max.Y-24, sess.Equilibrium())
+}
+
+func (v *Viewport) drawStaticMultiLayerPCB(dst *ebiten.Image, pcb spatial.Rect, ep catalog.EpochBit) {
+	theme := pcbThemeForEpoch(ep)
+	center := pcb.Center()
+
 	// Rev 6 breakaway V-score production panel rails sit outside the main PCB outline.
 	if ep == catalog.Bit6AutomatedFab {
 		drawBreakawayRails(dst, pcb)
@@ -32,95 +51,99 @@ func (v *Viewport) drawMultiLayerPCB(dst *ebiten.Image, sess *session.Session, b
 	drawChamferedCopperTraces(dst, pcb, center, theme.traceCopper)
 	drawPCBEdgeFingers(dst, pcb)
 	drawScrewTerminalBlock(dst, pcb.Max.X-16, center.Y)
-
-	if sess.Rack().Count("ptc_polyfuse") > 0 {
-		drawPolyfuseSMD(dst, pcb.Max.X-52, pcb.Min.Y+24)
-	}
-
-	v.drawEpochHardwareDetails(dst, sess, pcb, ep)
-	v.drawSiliconPackage(dst, center, sess.Equilibrium(), theme, ep)
-	v.drawPCBHeartbeatLED(dst, pcb.Min.X+26, pcb.Max.Y-24, sess.Equilibrium())
+	v.drawEpochStaticDetails(dst, pcb, ep)
 	v.drawLabel(dst, "BREADBORED "+ep.SilkscreenLabel(), pcb.Min.X+24, pcb.Min.Y+8, 9.5, theme.silkscreen)
 }
 
-func (v *Viewport) drawEpochHardwareDetails(dst *ebiten.Image, sess *session.Session, pcb spatial.Rect, ep catalog.EpochBit) {
+func (v *Viewport) drawEpochStaticDetails(dst *ebiten.Image, pcb spatial.Rect, ep catalog.EpochBit) {
 	center := pcb.Center()
 
 	switch ep {
-	case catalog.Bit1MultiLayerPCB:
-		// Power inductor + decoupling bank for Rev 1 multi-layer power board.
-		drawPowerInductor(dst, pcb.Min.X+46, center.Y, sess.Equilibrium().TempCelsius)
 	case catalog.Bit2BareMetalMCU:
-		// Shrouded 10-pin SWD/JTAG header + perimeter SMD decoupling caps.
 		drawSWDHeader(dst, pcb.Min.X+24, center.Y-22)
 		drawPerimeterDecouplingCaps(dst, center)
 	case catalog.Bit3EmbeddedRTOS:
-		// External SOIC-8 Flash + SRAM packages, parallel bus trace bundle, and thermal via array.
 		v.drawExternalMemoryChips(dst, pcb, center)
 		drawThermalViaArray(dst, pcb.Max.X-66, pcb.Max.Y-48)
 	case catalog.Bit4EdgeRF:
-		// Faraday RF shield can + gold PCB meander antenna + brass SMA coax edge connector.
 		drawRFShieldCan(dst, pcb.Min.X+28, center.Y-26, 44, 52)
 		drawMeanderAntenna(dst, pcb.Min.X+24, pcb.Min.Y+24)
 		drawSMAConnector(dst, pcb.Min.X, center.Y)
 	case catalog.Bit5TelemetryBroker:
-		// RJ45 MagJack Ethernet port with blinking link/activity LEDs + differential-pair traces.
-		drawRJ45MagJack(dst, pcb.Min.X+2, center.Y-24, v.clockPhase)
 		drawDifferentialPairs(dst, pcb, center)
 	case catalog.Bit6AutomatedFab:
-		// Gold optical fiducial bullseyes + Silicon Binning stamp (STD / GOLDEN).
 		drawOpticalFiducials(dst, pcb)
-		v.drawSiliconBinStamp(dst, pcb, sess.Rack().BinGrade())
 	case catalog.Bit7CustomASIC:
-		// Subtle "SKIP 8" silkscreen nod on Rev 7a custom ASIC board (top-right clear of probe clips).
 		v.drawLabel(dst, "SKIP 8", pcb.Max.X-66, pcb.Min.Y+8, 8.5, color.RGBA{R: 225, G: 196, B: 118, A: 215})
-	case catalog.Bit0Breadboard:
-		// Handled by drawRev0Breadboard.
+	case catalog.Bit0Breadboard, catalog.Bit1MultiLayerPCB:
+		// Handled elsewhere or purely dynamic.
+	}
+}
+
+func (v *Viewport) drawEpochDynamicDetails(dst *ebiten.Image, sess *session.Session, pcb spatial.Rect, ep catalog.EpochBit) {
+	center := pcb.Center()
+
+	switch ep {
+	case catalog.Bit1MultiLayerPCB:
+		// Power inductor + decoupling bank for Rev 1 multi-layer power board (thermal halo is live).
+		drawPowerInductor(dst, pcb.Min.X+46, center.Y, sess.Equilibrium().TempCelsius)
+	case catalog.Bit5TelemetryBroker:
+		// RJ45 MagJack Ethernet port with blinking link/activity LEDs.
+		drawRJ45MagJack(dst, pcb.Min.X+2, center.Y-24, v.clockPhase)
+	case catalog.Bit6AutomatedFab:
+		// Silicon Binning stamp (STD / SELECT / GOLDEN).
+		v.drawSiliconBinStamp(dst, pcb, sess.Rack().BinGrade())
+	case catalog.Bit0Breadboard, catalog.Bit2BareMetalMCU, catalog.Bit3EmbeddedRTOS, catalog.Bit4EdgeRF, catalog.Bit7CustomASIC:
+		// Static details are cached in v.boardBuf.
 	}
 }
 
 func pcbThemeForEpoch(ep catalog.EpochBit) pcbTheme {
-	themes := map[catalog.EpochBit]pcbTheme{
-		catalog.Bit1MultiLayerPCB: {
+	switch ep {
+	case catalog.Bit1MultiLayerPCB:
+		return pcbTheme{
 			maskFill: color.RGBA{R: 18, G: 78, B: 46, A: 255}, maskBorder: color.RGBA{R: 64, G: 156, B: 96, A: 255},
 			traceCopper: color.RGBA{R: 54, G: 142, B: 86, A: 195}, silkscreen: color.RGBA{R: 225, G: 240, B: 228, A: 225},
 			packageTag: "PCB-VRM",
-		},
-		catalog.Bit2BareMetalMCU: {
+		}
+	case catalog.Bit2BareMetalMCU:
+		return pcbTheme{
 			maskFill: color.RGBA{R: 18, G: 48, B: 88, A: 255}, maskBorder: color.RGBA{R: 72, G: 136, B: 204, A: 255},
 			traceCopper: color.RGBA{R: 62, G: 128, B: 194, A: 195}, silkscreen: color.RGBA{R: 224, G: 234, B: 246, A: 225},
 			packageTag: "MCU-32",
-		},
-		catalog.Bit3EmbeddedRTOS: {
+		}
+	case catalog.Bit3EmbeddedRTOS:
+		return pcbTheme{
 			maskFill: color.RGBA{R: 14, G: 58, B: 68, A: 255}, maskBorder: color.RGBA{R: 64, G: 162, B: 178, A: 255},
 			traceCopper: color.RGBA{R: 58, G: 146, B: 164, A: 195}, silkscreen: color.RGBA{R: 215, G: 242, B: 246, A: 225},
 			packageTag: "RTOS-M4",
-		},
-		catalog.Bit4EdgeRF: {
+		}
+	case catalog.Bit4EdgeRF:
+		return pcbTheme{
 			maskFill: color.RGBA{R: 24, G: 26, B: 30, A: 255}, maskBorder: color.RGBA{R: 112, G: 122, B: 136, A: 255},
 			traceCopper: color.RGBA{R: 184, G: 150, B: 78, A: 190}, silkscreen: color.RGBA{R: 220, G: 226, B: 234, A: 225},
 			packageTag: "RF-SOC",
-		},
-		catalog.Bit5TelemetryBroker: {
+		}
+	case catalog.Bit5TelemetryBroker:
+		return pcbTheme{
 			maskFill: color.RGBA{R: 40, G: 24, B: 62, A: 255}, maskBorder: color.RGBA{R: 132, G: 96, B: 186, A: 255},
 			traceCopper: color.RGBA{R: 168, G: 138, B: 212, A: 185}, silkscreen: color.RGBA{R: 232, G: 224, B: 248, A: 225},
 			packageTag: "GW-ETH",
-		},
-		catalog.Bit6AutomatedFab: {
+		}
+	case catalog.Bit6AutomatedFab:
+		return pcbTheme{
 			maskFill: color.RGBA{R: 20, G: 40, B: 34, A: 255}, maskBorder: color.RGBA{R: 185, G: 162, B: 84, A: 255},
 			traceCopper: color.RGBA{R: 168, G: 146, B: 74, A: 185}, silkscreen: color.RGBA{R: 232, G: 226, B: 198, A: 225},
 			packageTag: "FAB-BIN",
-		},
-	}
-
-	if theme, ok := themes[ep]; ok {
-		return theme
-	}
-
-	return pcbTheme{
-		maskFill: color.RGBA{R: 14, G: 16, B: 22, A: 255}, maskBorder: color.RGBA{R: 218, G: 184, B: 88, A: 255},
-		traceCopper: color.RGBA{R: 192, G: 158, B: 76, A: 195}, silkscreen: color.RGBA{R: 238, G: 218, B: 148, A: 235},
-		packageTag: "ASIC-7a", hasWafer: true,
+		}
+	case catalog.Bit0Breadboard, catalog.Bit7CustomASIC:
+		fallthrough
+	default:
+		return pcbTheme{
+			maskFill: color.RGBA{R: 14, G: 16, B: 22, A: 255}, maskBorder: color.RGBA{R: 218, G: 184, B: 88, A: 255},
+			traceCopper: color.RGBA{R: 192, G: 158, B: 76, A: 195}, silkscreen: color.RGBA{R: 238, G: 218, B: 148, A: 235},
+			packageTag: "ASIC-7a", hasWafer: true,
+		}
 	}
 }
 

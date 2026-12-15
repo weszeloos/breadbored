@@ -7,6 +7,7 @@ import (
 	"flag"
 	"io"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/hajimehoshi/ebiten/v2"
@@ -107,7 +108,9 @@ func runClient(ctx context.Context, opts cliOptions) error {
 	blobs := defaultBlobStore()
 	slotKey := bbidentity.ScopedKey(ctx, defaultSlotKey)
 	prefsKey := bbidentity.ScopedKey(ctx, defaultPrefsKey)
-	packResult := loadStartupJobPack(ctx, clk)
+
+	packResult, syncCancel := loadStartupJobPack(ctx, clk)
+	defer syncCancel()
 
 	sess, err := session.New(session.Config{
 		ID:            defaultRigID,
@@ -134,16 +137,16 @@ func runClient(ctx context.Context, opts cliOptions) error {
 	if err != nil {
 		return err
 	}
-	defer app.Close()
 
 	loadPrefs(ctx, blobs, prefsKey, app)
 
 	if opts.demoEpoch < 0 && opts.demoState == "" {
-		app.SetOnSave(func() {
-			_ = store.Save(ctx, slotKey, sess)
-			savePrefs(ctx, blobs, prefsKey, app)
-		})
+		// Register saver close BEFORE app.Close so LIFO defers run app.Close() first,
+		// flushing the final save snapshot before closing and draining the saver channel.
+		defer wireAsyncSave(ctx, store, blobs, slotKey, prefsKey, sess, app)()
 	}
+
+	defer app.Close()
 
 	app.SetScreenshotDir(opts.shotDir)
 	applyStartupOverrides(app, sess, opts)
@@ -159,7 +162,7 @@ func runClient(ctx context.Context, opts cliOptions) error {
 	return nil
 }
 
-func loadStartupJobPack(ctx context.Context, clk chrono.Clock) jobs.SyncResult {
+func loadStartupJobPack(ctx context.Context, clk chrono.Clock) (jobs.SyncResult, context.CancelFunc) {
 	syncer := jobs.NewSyncer(
 		jobs.SyncConfigFromEnv(),
 		defaultJobPackCache(),
@@ -168,7 +171,14 @@ func loadStartupJobPack(ctx context.Context, clk chrono.Clock) jobs.SyncResult {
 		clk,
 	)
 
-	return syncer.LoadOrSync(ctx)
+	immediate := syncer.LoadImmediate(ctx)
+	syncCtx, cancel := context.WithCancel(ctx)
+
+	go func() {
+		_, _, _ = syncer.SyncRemoteIfModified(syncCtx, immediate.ContentSHA256)
+	}()
+
+	return immediate, cancel
 }
 
 func applyStartupOverrides(app *client.App, sess *session.Session, opts cliOptions) {
@@ -205,16 +215,17 @@ func applyStartupOverrides(app *client.App, sess *session.Session, opts cliOptio
 }
 
 func applyStartTab(app *client.App, tab string) {
-	tabs := map[string]ui.Tab{
-		"parts":   ui.TabWorkshop,
-		"scope":   ui.TabScope,
-		"tools":   ui.TabTools,
-		"certify": ui.TabCertify,
-		"books":   ui.TabBookshelf,
-	}
-
-	if t, ok := tabs[tab]; ok {
-		app.HUD().SetTab(t)
+	switch tab {
+	case "parts":
+		app.HUD().SetTab(ui.TabWorkshop)
+	case "scope":
+		app.HUD().SetTab(ui.TabScope)
+	case "tools":
+		app.HUD().SetTab(ui.TabTools)
+	case "certify":
+		app.HUD().SetTab(ui.TabCertify)
+	case "books":
+		app.HUD().SetTab(ui.TabBookshelf)
 	}
 }
 
@@ -333,9 +344,111 @@ func loadPrefs(ctx context.Context, blobs blob.Store, prefsKey string, app *clie
 	}
 }
 
-func savePrefs(ctx context.Context, blobs blob.Store, prefsKey string, app *client.App) {
-	raw, err := app.HUD().Settings().MarshalPrefs()
-	if err == nil {
-		_, _ = blobs.Put(ctx, prefsKey, bytes.NewReader(raw))
+func wireAsyncSave(
+	ctx context.Context,
+	store *save.Store,
+	blobs blob.Store,
+	slotKey, prefsKey string,
+	sess *session.Session,
+	app *client.App,
+) func() {
+	saver := newAsyncSaver(ctx, store, blobs, slotKey, prefsKey)
+
+	app.SetOnSave(func() {
+		snap := sess.Snapshot()
+		prefsRaw, _ := app.HUD().Settings().MarshalPrefs()
+		saver.Enqueue(&snap, prefsRaw)
+	})
+
+	return saver.Close
+}
+
+type savePayload struct {
+	snap     *session.StateSnapshot
+	prefsRaw []byte
+}
+
+type asyncSaver struct {
+	mu       sync.Mutex
+	closed   bool
+	store    *save.Store
+	blobs    blob.Store
+	slotKey  string
+	prefsKey string
+	pending  chan savePayload
+	done     chan struct{}
+}
+
+func newAsyncSaver(
+	ctx context.Context,
+	store *save.Store,
+	blobs blob.Store,
+	slotKey, prefsKey string,
+) *asyncSaver {
+	s := &asyncSaver{
+		store:    store,
+		blobs:    blobs,
+		slotKey:  slotKey,
+		prefsKey: prefsKey,
+		pending:  make(chan savePayload, 1),
+		done:     make(chan struct{}),
+	}
+
+	go s.run(context.WithoutCancel(ctx))
+
+	return s
+}
+
+func (s *asyncSaver) Enqueue(snap *session.StateSnapshot, prefsRaw []byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.closed {
+		return
+	}
+
+	payload := savePayload{snap: snap, prefsRaw: prefsRaw}
+
+	select {
+	case s.pending <- payload:
+	default:
+		// Coalesce: drop older queued snapshot and enqueue the latest one.
+		select {
+		case <-s.pending:
+		default:
+		}
+
+		select {
+		case s.pending <- payload:
+		default:
+		}
+	}
+}
+
+func (s *asyncSaver) Close() {
+	s.mu.Lock()
+
+	if s.closed {
+		s.mu.Unlock()
+
+		return
+	}
+
+	s.closed = true
+	close(s.pending)
+	s.mu.Unlock()
+
+	<-s.done
+}
+
+func (s *asyncSaver) run(ctx context.Context) {
+	defer close(s.done)
+
+	for payload := range s.pending {
+		_ = s.store.SaveSnapshot(ctx, s.slotKey, payload.snap)
+
+		if len(payload.prefsRaw) > 0 {
+			_, _ = s.blobs.Put(ctx, s.prefsKey, bytes.NewReader(payload.prefsRaw))
+		}
 	}
 }

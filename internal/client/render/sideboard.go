@@ -372,25 +372,26 @@ func formatScrapCandidates(cands []string) string {
 	return truncateSideLabel(strings.Join(tags, ","), 14)
 }
 
-func shortScrapPartTag(id string) string {
-	tags := map[string]string{
-		"xtal_osc":     "XTAL",
-		"ldo_rail":     "LDO",
-		"heatsink_fin": "SINK",
-		"uart_bus":     "UART",
-		"uart_fifo":    "UART",
-		"buck_vrm":     "BUCK",
-		"polyfuse":     "FUSE",
-		"ptc_polyfuse": "FUSE",
-		"mcu_core":     "MCU",
-		"pid_fan":      "PID",
-		"rf_txrx":      "RF",
-		"dma_broker":   "DMA",
-		"fab_pnp":      "FAB",
-		"asic_mask":    "ASIC",
-	}
+//nolint:gochecknoglobals // Immutable short scrap part tag lookup table.
+var shortScrapPartTags = map[string]string{
+	"xtal_osc":     "XTAL",
+	"ldo_rail":     "LDO",
+	"heatsink_fin": "SINK",
+	"uart_bus":     "UART",
+	"uart_fifo":    "UART",
+	"buck_vrm":     "BUCK",
+	"polyfuse":     "FUSE",
+	"ptc_polyfuse": "FUSE",
+	"mcu_core":     "MCU",
+	"pid_fan":      "PID",
+	"rf_txrx":      "RF",
+	"dma_broker":   "DMA",
+	"fab_pnp":      "FAB",
+	"asic_mask":    "ASIC",
+}
 
-	if tag, ok := tags[id]; ok {
+func shortScrapPartTag(id string) string {
+	if tag, ok := shortScrapPartTags[id]; ok {
 		return tag
 	}
 

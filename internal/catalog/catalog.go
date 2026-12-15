@@ -82,13 +82,14 @@ type MonographSpec struct {
 
 // Catalog holds the immutable lookup tables for epochs, parts, tools, and monographs.
 type Catalog struct {
-	epochs     []EpochSpec
-	epochByBit map[EpochBit]EpochSpec
-	parts      []PartSpec
-	partByID   map[string]PartSpec
-	tools      []ToolSpec
-	toolByBit  map[BenchTool]ToolSpec
-	monographs []MonographSpec
+	epochs       []EpochSpec
+	epochByBit   map[EpochBit]EpochSpec
+	parts        []PartSpec
+	partByID     map[string]PartSpec
+	partsByEpoch map[EpochBit][]PartSpec
+	tools        []ToolSpec
+	toolByBit    map[BenchTool]ToolSpec
+	monographs   []MonographSpec
 }
 
 const (
@@ -260,17 +261,27 @@ func Default() *Catalog {
 	monographs := defaultMonographs()
 
 	c := &Catalog{
-		epochs:     epochs,
-		epochByBit: make(map[EpochBit]EpochSpec, len(epochs)),
-		parts:      parts,
-		partByID:   make(map[string]PartSpec, len(parts)),
-		tools:      tools,
-		toolByBit:  make(map[BenchTool]ToolSpec, len(tools)),
-		monographs: monographs,
+		epochs:       epochs,
+		epochByBit:   make(map[EpochBit]EpochSpec, len(epochs)),
+		parts:        parts,
+		partByID:     make(map[string]PartSpec, len(parts)),
+		partsByEpoch: make(map[EpochBit][]PartSpec, len(epochs)),
+		tools:        tools,
+		toolByBit:    make(map[BenchTool]ToolSpec, len(tools)),
+		monographs:   monographs,
 	}
 
 	for _, e := range epochs {
 		c.epochByBit[e.Bit] = e
+
+		unlocked := make([]PartSpec, 0, len(parts))
+		for _, p := range parts {
+			if p.UnlockEpoch <= e.Bit {
+				unlocked = append(unlocked, p)
+			}
+		}
+
+		c.partsByEpoch[e.Bit] = unlocked
 	}
 
 	for _, p := range parts {
@@ -322,6 +333,10 @@ func (c *Catalog) AllParts() []PartSpec {
 
 // PartsForEpoch returns all parts unlocked at or before activeEpoch.
 func (c *Catalog) PartsForEpoch(activeEpoch EpochBit) []PartSpec {
+	if cached, ok := c.partsByEpoch[activeEpoch]; ok {
+		return cached
+	}
+
 	var out []PartSpec
 
 	for _, p := range c.parts {

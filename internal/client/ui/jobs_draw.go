@@ -136,34 +136,41 @@ func formatJobOfferSubtext(offer session.JobReadiness) string {
 	}
 }
 
+type toolMaskLabel struct {
+	bit   catalog.BenchTool
+	label string
+}
+
+//nolint:gochecknoglobals // Immutable tool mask display labels.
+var toolMaskLabels = [...]toolMaskLabel{
+	{catalog.ToolMultimeter, "DMM"},
+	{catalog.ToolBenchSupply, "PSU"},
+	{catalog.ToolSolderingStation, "IRON"},
+	{catalog.ToolOscilloscope, "OSC"},
+	{catalog.ToolLogicAnalyzer, "LA"},
+	{catalog.ToolEMCProbe, "EMC"},
+}
+
 func formatToolMask(mask catalog.BenchTool) string {
 	if mask == 0 {
 		return "BENCH"
 	}
 
-	tags := make([]string, 0, 4)
+	var b strings.Builder
 
-	toolLabels := []struct {
-		bit   catalog.BenchTool
-		label string
-	}{
-		{catalog.ToolMultimeter, "DMM"},
-		{catalog.ToolBenchSupply, "PSU"},
-		{catalog.ToolSolderingStation, "IRON"},
-		{catalog.ToolOscilloscope, "OSC"},
-		{catalog.ToolLogicAnalyzer, "LA"},
-		{catalog.ToolEMCProbe, "EMC"},
-	}
-
-	for _, tl := range toolLabels {
+	for _, tl := range toolMaskLabels {
 		if (mask & tl.bit) == tl.bit {
-			tags = append(tags, tl.label)
+			if b.Len() > 0 {
+				b.WriteByte('+')
+			}
+
+			b.WriteString(tl.label)
 		}
 	}
 
-	if len(tags) == 0 {
+	if b.Len() == 0 {
 		return "BENCH"
 	}
 
-	return strings.Join(tags, "+")
+	return b.String()
 }

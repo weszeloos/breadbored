@@ -4,27 +4,39 @@
 package render
 
 import (
-	"bytes"
 	"image/color"
 	"math"
 
 	"github.com/hajimehoshi/ebiten/v2"
-	"github.com/hajimehoshi/ebiten/v2/text/v2"
+	"github.com/hajimehoshi/ebiten/v2/vector"
+	"github.com/weszeloos/breadbored/internal/catalog"
+	"github.com/weszeloos/breadbored/internal/client/fontcache"
 	"github.com/weszeloos/breadbored/internal/physics"
 	"github.com/weszeloos/breadbored/internal/session"
 	"github.com/weszeloos/sprocketry/pkg/ebitkit/camera"
 	"github.com/weszeloos/sprocketry/pkg/ebitkit/vfx"
 	"github.com/weszeloos/sprocketry/pkg/spatial"
 	"github.com/weszeloos/sprocketry/pkg/tween"
-	"golang.org/x/image/font/gofont/gomono"
 )
+
+type boardCacheKey struct {
+	w     int
+	h     int
+	epoch catalog.EpochBit
+}
 
 // Viewport owns the 2D camera, particle pool, floating credit popups, hover cursor, and animation phase.
 type Viewport struct {
 	cam          *camera.Camera
 	particles    *vfx.ParticlePool
 	popups       *vfx.FloatingTextPool
-	faceSrc      *text.GoTextFaceSource
+	fonts        *fontcache.Cache
+	benchBuf     *ebiten.Image
+	benchW       int
+	benchH       int
+	boardBuf     *ebiten.Image
+	boardKey     boardCacheKey
+	curvePath    vector.Path
 	center       spatial.Vec2
 	hoverPt      spatial.Vec2
 	hasHover     bool
@@ -67,13 +79,11 @@ func NewViewport(width, height float64) (*Viewport, error) {
 		return nil, err
 	}
 
-	src, _ := text.NewGoTextFaceSource(bytes.NewReader(gomono.TTF))
-
 	return &Viewport{
 		cam:       cam,
 		particles: vfx.NewParticlePool(defaultParticleCap),
 		popups:    vfx.NewFloatingTextPool(defaultPopupCap),
-		faceSrc:   src,
+		fonts:     fontcache.New(),
 		center:    spatial.Vec2{X: width * 0.5, Y: height * 0.5},
 	}, nil
 }
@@ -183,12 +193,12 @@ func ThermalColor(tempC float64) color.RGBA {
 	if tempC < warmTempC {
 		t := tween.Clamp01((tempC - ambientTempC) / (warmTempC - ambientTempC))
 
-		return lerpColor(cool, warm, t)
+		return tween.LerpRGBA(cool, warm, t)
 	}
 
 	t := tween.Clamp01((tempC - warmTempC) / (criticalTempC - warmTempC))
 
-	return lerpColor(warm, hot, t)
+	return tween.LerpRGBA(warm, hot, t)
 }
 
 // StateAccentColor returns the canonical HUD/border accent color for an OperatingState.
@@ -260,26 +270,5 @@ func (v *Viewport) drawFloatingPopups(dst *ebiten.Image) {
 }
 
 func (v *Viewport) drawLabel(dst *ebiten.Image, msg string, x, y, size float64, col color.Color) {
-	if v.faceSrc == nil || msg == "" {
-		return
-	}
-
-	opts := &text.DrawOptions{}
-	opts.GeoM.Translate(x, y)
-	opts.ColorScale.ScaleWithColor(col)
-
-	text.Draw(dst, msg, &text.GoTextFace{Source: v.faceSrc, Size: size}, opts)
-}
-
-func lerpColor(a, b color.RGBA, t float64) color.RGBA {
-	return color.RGBA{
-		R: clampByte(tween.Lerp(float64(a.R), float64(b.R), t)),
-		G: clampByte(tween.Lerp(float64(a.G), float64(b.G), t)),
-		B: clampByte(tween.Lerp(float64(a.B), float64(b.B), t)),
-		A: clampByte(tween.Lerp(float64(a.A), float64(b.A), t)),
-	}
-}
-
-func clampByte(v float64) uint8 {
-	return uint8(max(0.0, min(v, byteMax)))
+	v.fonts.Draw(dst, msg, x, y, size, col)
 }

@@ -145,7 +145,7 @@ func (v *Viewport) drawBenchPSU(dst *ebiten.Image, mat spatial.Rect, sess *sessi
 
 	v.drawPSURailSwitch(dst, lay.railBtn, ctrl.RailEnabled, ctrl.LeadConnected, eq)
 	v.drawPSUBindingSection(dst, lay, ctrl.LeadTarget, sess.SideSlot().Phase != session.SalvageEmpty)
-	drawPowerHookupLeads(dst, mat, sess.Epoch().Active(), lay.redPost, lay.blackPost, ctrl.LeadTarget)
+	v.drawPowerHookupLeads(dst, mat, sess.Epoch().Active(), lay.redPost, lay.blackPost, ctrl.LeadTarget)
 }
 
 func (v *Viewport) drawStarterSupplyPanel(dst *ebiten.Image, lay psuLayout, eq physics.Equilibrium) {

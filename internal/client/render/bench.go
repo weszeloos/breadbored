@@ -22,7 +22,29 @@ func JP1Rect(bounds spatial.Rect) spatial.Rect {
 	return spatial.NewRect(mat.Min.X+16, mat.Max.Y-46, 98.0, 32.0)
 }
 
-func (v *Viewport) drawESDBench(dst *ebiten.Image, sess *session.Session, bounds spatial.Rect) {
+func (v *Viewport) ensureBenchCache(bounds spatial.Rect) *ebiten.Image {
+	w := max(1, int(math.Ceil(bounds.Width())))
+	h := max(1, int(math.Ceil(bounds.Height())))
+
+	if v.benchBuf != nil && v.benchW == w && v.benchH == h {
+		return v.benchBuf
+	}
+
+	if v.benchBuf != nil {
+		v.benchBuf.Deallocate()
+	}
+
+	v.benchBuf = ebiten.NewImage(w, h)
+	v.benchW = w
+	v.benchH = h
+
+	localBounds := spatial.NewRect(0, 0, bounds.Width(), bounds.Height())
+	v.renderStaticBenchLayer(v.benchBuf, localBounds)
+
+	return v.benchBuf
+}
+
+func (v *Viewport) renderStaticBenchLayer(dst *ebiten.Image, bounds spatial.Rect) {
 	// Warm-dark laboratory oak/slate workbench frame underneath the silicone ESD mat.
 	woodBg := color.RGBA{R: 26, G: 22, B: 20, A: 255}
 	woodGrain := color.RGBA{R: 36, G: 30, B: 26, A: 255}
@@ -46,8 +68,20 @@ func (v *Viewport) drawESDBench(dst *ebiten.Image, sess *session.Session, bounds
 
 	if mat.Width() >= compactMatWidth {
 		v.drawESDMatRuler(dst, mat)
-		v.drawSparePartsTray(dst, mat, sess.Rack().TotalSpares())
 		v.drawESDGroundSnap(dst, mat)
+	}
+}
+
+func (v *Viewport) drawESDBench(dst *ebiten.Image, sess *session.Session, bounds spatial.Rect) {
+	cached := v.ensureBenchCache(bounds)
+
+	var op ebiten.DrawImageOptions
+	op.GeoM.Translate(bounds.Min.X, bounds.Min.Y)
+	dst.DrawImage(cached, &op)
+
+	mat := insetMat(bounds)
+	if mat.Width() >= compactMatWidth {
+		v.drawSparePartsTray(dst, mat, sess.Rack().TotalSpares())
 	}
 
 	v.drawBenchPSU(dst, mat, sess)
@@ -230,7 +264,7 @@ func (v *Viewport) drawESDGroundSnap(dst *ebiten.Image, mat spatial.Rect) {
 	v.drawLabel(dst, "ESD GND", cx+14, cy-5, 9.5, color.NRGBA{R: 165, G: 215, B: 230, A: 165})
 }
 
-func drawPowerHookupLeads(
+func (v *Viewport) drawPowerHookupLeads(
 	dst *ebiten.Image,
 	mat spatial.Rect,
 	ep catalog.EpochBit,
@@ -246,8 +280,8 @@ func drawPowerHookupLeads(
 		// Unclipped leads parked neatly just below the PSU binding posts.
 		parkRedY := redPost.Y + 62
 		parkBlkY := blackPost.Y + 56
-		drawGroundedLead(dst, redPost.X, redPost.Y+8, redPost.X-16, parkRedY, redSheath, redHi)
-		drawGroundedLead(dst, blackPost.X, blackPost.Y+8, blackPost.X+8, parkBlkY, blkSheath, blkHi)
+		v.drawGroundedLead(dst, redPost.X, redPost.Y+8, redPost.X-16, parkRedY, redSheath, redHi)
+		v.drawGroundedLead(dst, blackPost.X, blackPost.Y+8, blackPost.X+8, parkBlkY, blkSheath, blkHi)
 		drawAlligatorClip(dst, redPost.X-16, parkRedY, color.RGBA{R: 205, G: 52, B: 56, A: 255})
 		drawAlligatorClip(dst, blackPost.X+8, parkBlkY, color.RGBA{R: 38, G: 42, B: 48, A: 255})
 
@@ -257,8 +291,8 @@ func drawPowerHookupLeads(
 	if target == session.PSULeadSide {
 		sideLay := computeSideBoardLayout(mat, ep)
 		if sideLay.visible {
-			drawGroundedLead(dst, redPost.X, redPost.Y+8, sideLay.vccPad.X, sideLay.vccPad.Y, redSheath, redHi)
-			drawGroundedLead(dst, blackPost.X, blackPost.Y+8, sideLay.gndPad.X, sideLay.gndPad.Y, blkSheath, blkHi)
+			v.drawGroundedLead(dst, redPost.X, redPost.Y+8, sideLay.vccPad.X, sideLay.vccPad.Y, redSheath, redHi)
+			v.drawGroundedLead(dst, blackPost.X, blackPost.Y+8, sideLay.gndPad.X, sideLay.gndPad.Y, blkSheath, blkHi)
 			drawAlligatorClip(dst, sideLay.vccPad.X, sideLay.vccPad.Y, color.RGBA{R: 205, G: 52, B: 56, A: 255})
 			drawAlligatorClip(dst, sideLay.gndPad.X, sideLay.gndPad.Y, color.RGBA{R: 38, G: 42, B: 48, A: 255})
 
@@ -266,8 +300,8 @@ func drawPowerHookupLeads(
 		}
 
 		// Compact mat fallback: route leads toward the side-slot off-mat edge.
-		drawGroundedLead(dst, redPost.X, redPost.Y+8, mat.Max.X-10, redPost.Y+52, redSheath, redHi)
-		drawGroundedLead(dst, blackPost.X, blackPost.Y+8, mat.Max.X-6, blackPost.Y+64, blkSheath, blkHi)
+		v.drawGroundedLead(dst, redPost.X, redPost.Y+8, mat.Max.X-10, redPost.Y+52, redSheath, redHi)
+		v.drawGroundedLead(dst, blackPost.X, blackPost.Y+8, mat.Max.X-6, blackPost.Y+64, blkSheath, blkHi)
 
 		return
 	}
@@ -281,8 +315,8 @@ func drawPowerHookupLeads(
 		gndY = board.Center().Y + 10
 	}
 
-	drawGroundedLead(dst, redPost.X, redPost.Y+8, board.Max.X, vccY, redSheath, redHi)
-	drawGroundedLead(dst, blackPost.X, blackPost.Y+8, board.Max.X, gndY, blkSheath, blkHi)
+	v.drawGroundedLead(dst, redPost.X, redPost.Y+8, board.Max.X, vccY, redSheath, redHi)
+	v.drawGroundedLead(dst, blackPost.X, blackPost.Y+8, board.Max.X, gndY, blkSheath, blkHi)
 
 	if ep == catalog.Bit0Breadboard {
 		drawAlligatorClip(dst, board.Max.X, vccY, color.RGBA{R: 205, G: 52, B: 56, A: 255})
@@ -297,32 +331,33 @@ func drawBananaPost(dst *ebiten.Image, cx, cy float64, collar color.RGBA) {
 	vector.FillCircle(dst, float32(cx), float32(cy), 2.0, color.RGBA{R: 18, G: 20, B: 24, A: 255}, true)
 }
 
-func drawGroundedLead(dst *ebiten.Image, x0, y0, x1, y1 float64, sheath, highlight color.RGBA) {
-	const segs = 16
-
+func (v *Viewport) drawGroundedLead(dst *ebiten.Image, x0, y0, x1, y1 float64, sheath, highlight color.RGBA) {
 	ctrlX := x0 + 18
 	ctrlY := y1
 
 	// Pass 1: soft cast shadow onto the silicone ESD mat.
-	drawQuadCurve(dst, x0+2, y0+3, ctrlX+2, ctrlY+3, x1+2, y1+3, segs, 3.4, color.NRGBA{R: 0, G: 0, B: 0, A: 95})
+	v.drawQuadCurve(dst, x0+2, y0+3, ctrlX+2, ctrlY+3, x1+2, y1+3, 3.4, color.NRGBA{R: 0, G: 0, B: 0, A: 95})
 	// Pass 2: main insulated wire sheath.
-	drawQuadCurve(dst, x0, y0, ctrlX, ctrlY, x1, y1, segs, 2.8, sheath)
+	v.drawQuadCurve(dst, x0, y0, ctrlX, ctrlY, x1, y1, 2.8, sheath)
 	// Pass 3: crisp specular highlight along the top edge of the insulation sheath.
-	drawQuadCurve(dst, x0-0.5, y0-0.7, ctrlX-0.5, ctrlY-0.7, x1-0.5, y1-0.7, segs, 0.9, highlight)
+	v.drawQuadCurve(dst, x0-0.5, y0-0.7, ctrlX-0.5, ctrlY-0.7, x1-0.5, y1-0.7, 0.9, highlight)
 }
 
-func drawQuadCurve(dst *ebiten.Image, x0, y0, cx, cy, x1, y1 float64, segs int, width float32, col color.Color) {
-	prevX, prevY := x0, y0
-	fSegs := float64(segs)
+func (v *Viewport) drawQuadCurve(dst *ebiten.Image, x0, y0, cx, cy, x1, y1 float64, width float32, col color.Color) {
+	var drawOpts vector.DrawPathOptions
 
-	for i := 1; i <= segs; i++ {
-		t := float64(i) / fSegs
-		inv := 1.0 - t
-		px := inv*inv*x0 + 2*inv*t*cx + t*t*x1
-		py := inv*inv*y0 + 2*inv*t*cy + t*t*y1
-		vector.StrokeLine(dst, float32(prevX), float32(prevY), float32(px), float32(py), width, col, true)
-		prevX, prevY = px, py
-	}
+	v.curvePath.Reset()
+	v.curvePath.MoveTo(float32(x0), float32(y0))
+	v.curvePath.QuadTo(float32(cx), float32(cy), float32(x1), float32(y1))
+
+	drawOpts.AntiAlias = true
+	drawOpts.ColorScale.ScaleWithColor(col)
+
+	vector.StrokePath(dst, &v.curvePath, &vector.StrokeOptions{
+		Width:    width,
+		LineCap:  vector.LineCapRound,
+		LineJoin: vector.LineJoinRound,
+	}, &drawOpts)
 }
 
 func drawAlligatorClip(dst *ebiten.Image, tipX, tipY float64, boot color.RGBA) {

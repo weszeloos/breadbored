@@ -177,6 +177,59 @@ func NewSyncer(
 	}
 }
 
+const (
+	httpDrainLimitBytes = 64 << 10
+)
+
+var errPackNotModified = errors.New(nil, errors.Undefined, "remote job pack not modified")
+
+// LoadImmediate returns the locally cached signed pack immediately if valid,
+// otherwise falls back to the bundled BaselinePack without performing network I/O.
+func (s *Syncer) LoadImmediate(ctx context.Context) SyncResult {
+	var lastErr error
+
+	if s.cache != nil {
+		res, err := s.LoadCached(ctx)
+		if err == nil {
+			return res
+		}
+
+		if !errors.Is(err, blob.ErrObjectNotFound) {
+			lastErr = err
+		}
+	}
+
+	base := BaselinePack()
+
+	return SyncResult{
+		Pack:          base,
+		Source:        SourceBaseline,
+		PackID:        base.ID(),
+		RotationCycle: base.RotationCycle(),
+		Err:           lastErr,
+	}
+}
+
+// SyncRemoteIfModified fetches and caches a remote signed pack using If-None-Match
+// when cachedETag is non-empty. Returns (result, true, nil) when updated, or
+// (zero, false, nil) on HTTP 304 Not Modified or when no remote is configured.
+func (s *Syncer) SyncRemoteIfModified(ctx context.Context, cachedETag string) (SyncResult, bool, error) {
+	if !s.hasRemote() {
+		return SyncResult{}, false, nil
+	}
+
+	res, err := s.syncRemoteWithETag(ctx, cachedETag)
+	if err != nil {
+		if errors.Is(err, errPackNotModified) {
+			return SyncResult{}, false, nil
+		}
+
+		return SyncResult{}, false, err
+	}
+
+	return res, true, nil
+}
+
 // LoadOrSync attempts remote sync (when configured), falls back to local signed cache,
 // and finally falls back seamlessly to the bundled BaselinePack.
 func (s *Syncer) LoadOrSync(ctx context.Context) SyncResult {
@@ -278,7 +331,11 @@ func (s *Syncer) hasRemote() bool {
 }
 
 func (s *Syncer) syncRemote(ctx context.Context) (SyncResult, error) {
-	signed, err := s.fetchRemoteSignedPack(ctx)
+	return s.syncRemoteWithETag(ctx, "")
+}
+
+func (s *Syncer) syncRemoteWithETag(ctx context.Context, etag string) (SyncResult, error) {
+	signed, err := s.fetchRemoteSignedPack(ctx, etag)
 	if err != nil {
 		return SyncResult{}, err
 	}
@@ -298,11 +355,11 @@ func (s *Syncer) syncRemote(ctx context.Context) (SyncResult, error) {
 	}, nil
 }
 
-func (s *Syncer) fetchRemoteSignedPack(ctx context.Context) (jobpack.SignedPackDTO, error) {
+func (s *Syncer) fetchRemoteSignedPack(ctx context.Context, etag string) (jobpack.SignedPackDTO, error) {
 	if s.cfg.OctapiiURL != "" {
 		endpoint := fmt.Sprintf("%s/api/v1/breadbored/job-packs/%s", s.cfg.OctapiiURL, url.PathEscape(s.cfg.PackID))
 
-		body, err := s.httpGet(ctx, endpoint)
+		body, err := s.httpGet(ctx, endpoint, etag)
 		if err != nil {
 			return jobpack.SignedPackDTO{}, err
 		}
@@ -311,7 +368,7 @@ func (s *Syncer) fetchRemoteSignedPack(ctx context.Context) (jobpack.SignedPackD
 			return signed, nil
 		}
 
-		return s.resolveCatalogDownload(ctx, body)
+		return s.resolveCatalogDownload(ctx, body, etag)
 	}
 
 	tenant := s.effectiveTenantID(ctx)
@@ -322,7 +379,7 @@ func (s *Syncer) fetchRemoteSignedPack(ctx context.Context) (jobpack.SignedPackD
 		url.PathEscape(s.cfg.PackID),
 	)
 
-	body, err := s.httpGet(ctx, endpoint)
+	body, err := s.httpGet(ctx, endpoint, etag)
 	if err != nil {
 		return jobpack.SignedPackDTO{}, err
 	}
@@ -330,7 +387,7 @@ func (s *Syncer) fetchRemoteSignedPack(ctx context.Context) (jobpack.SignedPackD
 	return decodeSignedPack(body)
 }
 
-func (s *Syncer) resolveCatalogDownload(ctx context.Context, body []byte) (jobpack.SignedPackDTO, error) {
+func (s *Syncer) resolveCatalogDownload(ctx context.Context, body []byte, etag string) (jobpack.SignedPackDTO, error) {
 	var catResp jobpack.CatalogResponse
 	if err := json.Unmarshal(body, &catResp); err != nil {
 		return jobpack.SignedPackDTO{}, errors.NewParseError(err, syncObject, "decode octapii catalog response")
@@ -355,7 +412,7 @@ func (s *Syncer) resolveCatalogDownload(ctx context.Context, body []byte) (jobpa
 		return jobpack.SignedPackDTO{}, errors.NewNotFoundError(nil, syncObject, "no download url or asset id in catalog entry")
 	}
 
-	packBody, err := s.httpGet(ctx, downloadURL)
+	packBody, err := s.httpGet(ctx, downloadURL, etag)
 	if err != nil {
 		return jobpack.SignedPackDTO{}, err
 	}
@@ -363,13 +420,17 @@ func (s *Syncer) resolveCatalogDownload(ctx context.Context, body []byte) (jobpa
 	return decodeSignedPack(packBody)
 }
 
-func (s *Syncer) httpGet(ctx context.Context, endpoint string) ([]byte, error) {
+func (s *Syncer) httpGet(ctx context.Context, endpoint, etag string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, http.NoBody)
 	if err != nil {
 		return nil, errors.NewConnectionError(err, syncObject, "build http request")
 	}
 
 	req.Header.Set("Accept", "application/json")
+
+	if etag != "" {
+		req.Header.Set("If-None-Match", etag)
+	}
 
 	if s.cfg.APIKey != "" {
 		req.Header.Set("X-API-Key", s.cfg.APIKey)
@@ -379,7 +440,15 @@ func (s *Syncer) httpGet(ctx context.Context, endpoint string) ([]byte, error) {
 	if err != nil {
 		return nil, errors.NewConnectionError(err, syncObject, "execute http request")
 	}
-	defer func() { _ = resp.Body.Close() }()
+
+	defer func() {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, httpDrainLimitBytes))
+		_ = resp.Body.Close()
+	}()
+
+	if resp.StatusCode == http.StatusNotModified {
+		return nil, errPackNotModified
+	}
 
 	if resp.StatusCode == http.StatusNotFound {
 		return nil, errors.NewNotFoundError(nil, syncObject, endpoint)

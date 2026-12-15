@@ -67,7 +67,20 @@ func (s *Store) Save(ctx context.Context, slotKey string, sess *session.Session)
 		return errors.NewAssertionError(nil, "save.Store.Save", "session must not be nil")
 	}
 
-	return s.slots.Save(ctx, slotKey, sess.Snapshot())
+	snap := sess.Snapshot()
+
+	return s.SaveSnapshot(ctx, slotKey, &snap)
+}
+
+// SaveSnapshot writes a pre-captured StateSnapshot to slotKey with automatic .bak rotation.
+// Callers on a 60 FPS tick loop can capture sess.Snapshot() on the main thread and invoke
+// SaveSnapshot from a background worker without touching sess concurrently.
+func (s *Store) SaveSnapshot(ctx context.Context, slotKey string, snap *session.StateSnapshot) error {
+	if snap == nil {
+		return errors.NewAssertionError(nil, "save.Store.SaveSnapshot", "snapshot must not be nil")
+	}
+
+	return s.slots.Save(ctx, slotKey, *snap)
 }
 
 // Load reads slotKey (falling back to .bak if needed) and restores sess.

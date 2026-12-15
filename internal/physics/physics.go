@@ -4,6 +4,7 @@ package physics
 
 import (
 	"github.com/weszeloos/breadbored/internal/catalog"
+	"github.com/weszeloos/sprocketry/pkg/tween"
 )
 
 // OperatingState represents the active electrical or thermal operating condition of a workbench.
@@ -124,7 +125,7 @@ func Solve(epoch catalog.EpochBit, spec CircuitSpec) Equilibrium {
 			SupplyWatts:         spec.SupplyWatts,
 			TempCelsius:         spec.AmbientCelsius,
 			SignalSNRDecibels:   spec.BaseSNRDecibels,
-			SignalIntegrity:     clamp01(spec.BaseSNRDecibels / maxSNRReferenceDB),
+			SignalIntegrity:     tween.Clamp01(spec.BaseSNRDecibels / maxSNRReferenceDB),
 			EffectiveClockHz:    0,
 			EffectiveThroughput: 0,
 			OperatingState:      StateBrownout,
@@ -140,7 +141,7 @@ func Solve(epoch catalog.EpochBit, spec CircuitSpec) Equilibrium {
 	effectiveClock, totalPower, tempC := evaluatePowerAndThermal(spec, requestedClock, cooling)
 
 	snrDB := computeEffectiveSNR(epoch, spec.BaseSNRDecibels, effectiveClock/mhzDivisor)
-	integrity := clamp01(snrDB / maxSNRReferenceDB)
+	integrity := tween.Clamp01(snrDB / maxSNRReferenceDB)
 
 	eq := Equilibrium{
 		PowerDrawWatts:    totalPower,
@@ -180,7 +181,7 @@ func evaluatePowerAndThermal(spec CircuitSpec, clockHz, cooling float64) (float6
 		maxPower := (thermalPIDTargetCelsius - spec.AmbientCelsius) * cooling
 		if maxPower > quiescentWatts {
 			scale := (maxPower - quiescentWatts) / max(power-quiescentWatts, minCoolingWattsPerC)
-			clockHz *= clamp01(scale)
+			clockHz *= tween.Clamp01(scale)
 			power = cmosPower(spec, clockHz)
 			tempC = spec.AmbientCelsius + power/cooling
 		}
@@ -215,8 +216,4 @@ func classifyOverload(epoch catalog.EpochBit, spec CircuitSpec, totalPower float
 	}
 
 	return StateMagicSmoke
-}
-
-func clamp01(v float64) float64 {
-	return max(0.0, min(v, unity))
 }

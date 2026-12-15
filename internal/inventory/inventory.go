@@ -17,11 +17,16 @@ type BinGrade uint8
 
 // Rack holds owned component levels, Parts Bin spares, rolled bin bonuses, and cached stat pipelines.
 type Rack struct {
-	cat      *catalog.Catalog
-	counts   map[string]uint64
-	spares   map[string]uint64
-	binGrade BinGrade
-	binTable *rng.WeightedTable[BinGrade]
+	cat             *catalog.Catalog
+	counts          map[string]uint64
+	spares          map[string]uint64
+	partCurves      map[string]curve.Geometric
+	binGrade        BinGrade
+	binTable        *rng.WeightedTable[BinGrade]
+	cachedSpec      physics.CircuitSpec
+	specDirty       bool
+	cachedFootprint uint64
+	footprintDirty  bool
 }
 
 type specStats struct {
@@ -79,12 +84,35 @@ func NewRack(cat *catalog.Catalog) (*Rack, error) {
 	}
 
 	return &Rack{
-		cat:      cat,
-		counts:   make(map[string]uint64),
-		spares:   make(map[string]uint64),
-		binGrade: BinStandard,
-		binTable: tbl,
+		cat:            cat,
+		counts:         make(map[string]uint64),
+		spares:         make(map[string]uint64),
+		partCurves:     make(map[string]curve.Geometric),
+		binGrade:       BinStandard,
+		binTable:       tbl,
+		specDirty:      true,
+		footprintDirty: true,
 	}, nil
+}
+
+func (r *Rack) curveFor(partID string) (curve.Geometric, error) {
+	if g, ok := r.partCurves[partID]; ok {
+		return g, nil
+	}
+
+	spec, err := r.cat.Part(partID)
+	if err != nil {
+		return curve.Geometric{}, err
+	}
+
+	g, err := curve.NewGeometric(spec.BaseCost, spec.CostGrowth)
+	if err != nil {
+		return curve.Geometric{}, err
+	}
+
+	r.partCurves[partID] = g
+
+	return g, nil
 }
 
 // Count returns the owned upgrade level for partID.
@@ -109,6 +137,8 @@ func (r *Rack) SetCount(partID string, count uint64) error {
 	}
 
 	r.counts[partID] = count
+	r.specDirty = true
+	r.footprintDirty = true
 
 	return nil
 }
@@ -120,6 +150,8 @@ func (r *Rack) AddPart(partID string, count uint64) error {
 	}
 
 	r.counts[partID] += count
+	r.specDirty = true
+	r.footprintDirty = true
 
 	return nil
 }
@@ -131,12 +163,7 @@ func (r *Rack) PartCost(partID string, count uint64) (unit.Quantity, error) {
 
 // PartCostAt computes the closed-form cost to buy count levels of partID starting at startLevel.
 func (r *Rack) PartCostAt(partID string, startLevel, count uint64) (unit.Quantity, error) {
-	spec, err := r.cat.Part(partID)
-	if err != nil {
-		return unit.Zero(), err
-	}
-
-	g, err := curve.NewGeometric(spec.BaseCost, spec.CostGrowth)
+	g, err := r.curveFor(partID)
 	if err != nil {
 		return unit.Zero(), err
 	}
@@ -173,6 +200,10 @@ func (r *Rack) TotalSpares() uint64 {
 
 // UsedFootprint returns the total physical board space consumed by all installed parts.
 func (r *Rack) UsedFootprint() uint64 {
+	if !r.footprintDirty {
+		return r.cachedFootprint
+	}
+
 	var total uint64
 
 	for id, count := range r.counts {
@@ -184,6 +215,9 @@ func (r *Rack) UsedFootprint() uint64 {
 			total += count * spec.Footprint
 		}
 	}
+
+	r.cachedFootprint = total
+	r.footprintDirty = false
 
 	return total
 }
@@ -255,12 +289,7 @@ func (r *Rack) ClearSpares() {
 
 // BuyMax computes the maximum affordable levels of partID within budget in O(1).
 func (r *Rack) BuyMax(partID string, budget unit.Quantity) (uint64, unit.Quantity, error) {
-	spec, err := r.cat.Part(partID)
-	if err != nil {
-		return 0, unit.Zero(), err
-	}
-
-	g, err := curve.NewGeometric(spec.BaseCost, spec.CostGrowth)
+	g, err := r.curveFor(partID)
 	if err != nil {
 		return 0, unit.Zero(), err
 	}
@@ -274,7 +303,7 @@ func (r *Rack) RemovePart(partID string, count uint64) (unit.Quantity, error) {
 		return unit.Zero(), errors.NewAssertionError(nil, "inventory.RemovePart", "count must be positive")
 	}
 
-	spec, err := r.cat.Part(partID)
+	g, err := r.curveFor(partID)
 	if err != nil {
 		return unit.Zero(), err
 	}
@@ -282,11 +311,6 @@ func (r *Rack) RemovePart(partID string, count uint64) (unit.Quantity, error) {
 	owned := r.counts[partID]
 	if owned < count {
 		return unit.Zero(), errors.NewAssertionError(nil, "inventory.RemovePart", "not enough installed levels to remove")
-	}
-
-	g, err := curve.NewGeometric(spec.BaseCost, spec.CostGrowth)
-	if err != nil {
-		return unit.Zero(), err
 	}
 
 	newCount := owned - count
@@ -302,6 +326,8 @@ func (r *Rack) RemovePart(partID string, count uint64) (unit.Quantity, error) {
 	}
 
 	r.counts[partID] = newCount
+	r.specDirty = true
+	r.footprintDirty = true
 
 	return refund, nil
 }
@@ -315,6 +341,7 @@ func (r *Rack) RollBin(src *rng.Source) (BinGrade, error) {
 
 	if grade > r.binGrade {
 		r.binGrade = grade
+		r.specDirty = true
 	}
 
 	return grade, nil
@@ -327,12 +354,22 @@ func (r *Rack) BinGrade() BinGrade {
 
 // SetBinGrade restores a serialized BinGrade.
 func (r *Rack) SetBinGrade(g BinGrade) {
-	r.binGrade = g
+	if r.binGrade != g {
+		r.binGrade = g
+		r.specDirty = true
+	}
 }
 
 // BuildSpec aggregates starter baselines, owned parts, and Silicon Lottery bin bonuses
 // into a deterministic physics.CircuitSpec using sprocketry/pkg/stat pipelines.
 func (r *Rack) BuildSpec(overrideJumper bool) (physics.CircuitSpec, error) {
+	if !r.specDirty {
+		spec := r.cachedSpec
+		spec.OverrideJumper = overrideJumper
+
+		return spec, nil
+	}
+
 	base := physics.StarterSpec()
 
 	st, err := newSpecStats(base)
@@ -358,6 +395,10 @@ func (r *Rack) BuildSpec(overrideJumper bool) (physics.CircuitSpec, error) {
 	base.BusBytesPerSec = st.bus.Value()
 	base.HasPolyfuse = hasPolyfuse
 	base.HasPID = hasPID
+
+	r.cachedSpec = base
+	r.specDirty = false
+
 	base.OverrideJumper = overrideJumper
 
 	return base, nil
